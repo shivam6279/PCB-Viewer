@@ -22,9 +22,25 @@ function worker(): Remote<StepWorkerApi> {
 	return pool[next++ % pool.length]!
 }
 
-async function hash(bytes: Uint8Array): Promise<string> {
-	const digest = await crypto.subtle.digest("SHA-1", bytes as Uint8Array<ArrayBuffer>)
-	return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("")
+// The cache key's content hash. SHA-1 where the page has crypto.subtle; a page served over plain http from
+// another machine (the PnP machine's web page, http://<pi>:8080) isn't a secure context and has none: every
+// model then failed and the board showed bare outlines. There, FNV-1a (two 32-bit lanes) and the length: it
+// only names a cache entry
+export async function hash(bytes: Uint8Array): Promise<string> {
+	if (globalThis.crypto?.subtle) {
+		const digest = await crypto.subtle.digest("SHA-1", bytes as Uint8Array<ArrayBuffer>)
+		return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("")
+	}
+	return fnv(bytes)
+}
+
+export function fnv(bytes: Uint8Array): string {
+	let a = 0x811c9dc5, b = 0x01000193 ^ bytes.length
+	for (let i = 0; i < bytes.length; i++) {
+		a = Math.imul(a ^ bytes[i]!, 0x01000193)
+		b = Math.imul(b ^ bytes[bytes.length - 1 - i]!, 0x01000193)
+	}
+	return `fnv-${(a >>> 0).toString(16)}${(b >>> 0).toString(16)}-${bytes.length}`
 }
 
 const inFlight = new Map<string, Promise<StepMesh | null>>()
