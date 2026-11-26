@@ -13,13 +13,18 @@ import { circleAt, snapAt } from "../measure/snap"
 import type { Board3d, Board3dBody, Rgb } from "./board3d"
 import type { BoardGeometry, GeoMesh } from "./board-geometry"
 import { buildBoardLayers, buildHighlight, geometryOf, type BoardLayers } from "./board-layers"
-import { bodyMesh, componentMaterials, flatMaterial, missingBody, stepMaterial, type ComponentMaterials } from "./components"
+import { bodyMesh, componentMaterials, fadedMaterial, flatMaterial, missingBody, stepMaterial, type ComponentMaterials } from "./components"
 import { boardFrame, MM, type BoardFrame } from "./frame"
 import { orbit, pivotOf } from "./orbit"
 import { createDimmer, dimmable, srgb, type Dimmer } from "./materials"
 import type { SolderMesh } from "./solder"
+import type { PasteMesh } from "./paste"
+import { pasteMaterial } from "./paste-material"
 import type { StepMesh } from "./step-mesh"
 import { whenIdle } from "../app/idle"
+import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js"
+import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js"
+import { ScreenDashMaterial } from "./screen-dash"
 import { QuarterTurns } from "../app/step-queue"
 
 // Ray tests (zoom towards the cursor, clicks) through a bounding-volume tree per geometry: brute force
@@ -29,6 +34,14 @@ THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree
 THREE.Mesh.prototype.raycast = acceleratedRaycast
 
 export const FOV = 45 // vertical, degrees
+const FADED_DESATURATE = 0 // a faded part (embed: chosen, not placed yet): this much of its colour taken out by default
+const FADED_OPACITY = 0.75 // ...and this see-through (its outer surface only: a depth pre-pass)
+const BOX_DASH_PX = 5, BOX_GAP_PX = 4 // a boxed part's outline: dashes and gaps, CSS px on the screen
+const BOX_LIGHT = new THREE.Color().setRGB(0.82, 0.84, 0.88, THREE.SRGBColorSpace)
+const BOX_LIT = new THREE.Color().setRGB(0.04, 0.52, 1, THREE.SRGBColorSpace) // ...when lit
+// A box's 12 edges, as pairs of its corners (bit 0: max x, 1: max y, 2: max z)
+const BOX_EDGES: [number, number][] = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]
+
 const TAN = Math.tan((FOV * Math.PI) / 360) // half the view height per mm of distance
 // Radians per CSS px of drag.
 const ROTATE_PER_PX = (0.4 * Math.PI) / 180
@@ -117,6 +130,9 @@ export class BoardEngine {
 	private readonly parts = new THREE.Group()
 	private readonly solder = new THREE.Group() // solder joints (buildSolder), one mesh per part
 	private solderMaterials: { dim: THREE.Material; lit: THREE.Material } | null = null
+	private readonly paste = new THREE.Group() // solder paste on the pads (buildPaste), one mesh
+	private pasteMat: THREE.Material | null = null
+	private bare = false // parts and solder joints out of view (the board as it is before placing)
 	private readonly mats: ComponentMaterials
 	private readonly dimmer: Dimmer
 	private readonly index: PcbIndex
@@ -136,6 +152,13 @@ export class BoardEngine {
 	rotateSpeed = ROTATE_PER_PX
 	leftPans = false // a left drag pans instead of turning (a flat view that stays flat; the right button pans as ever)
 	private tints = new Map<number, { color: Rgb; opacity: number }>() // parts drawn in one flat colour (component index)
+	private boxed = new Set<number>() // parts drawn as a light box round their bodies, the bodies invisible but picked
+	private faded = new Set<number>() // parts drawn desaturated (mats.fade: how much) and see-through (fadedOpacity)
+	private fadedOpacity = FADED_OPACITY
+	private readonly boxes = new THREE.Group() // those boxes
+	private boxesDirty = false
+	private boxMats: { line: ScreenDashMaterial; fill: THREE.MeshBasicMaterial; cube: THREE.BoxGeometry } | null = null
+	private boxRefDistance = 0 // the camera distance the outlines were first drawn at (their width: 1.2 px there)
 	readonly timing = { highlight: 0, frame: 0, solder: 0 } // test hook: last highlight build, frame and solder build, ms
 	private view: CameraState
 	private autoFit = true // still on the opening view: re-fitted when the canvas gets its real size
@@ -177,7 +200,7 @@ export class BoardEngine {
 		this.board = buildBoardLayers(geometry.meshes, data.colors, this.dimmer)
 		for (const m of this.board.meshes) m.userData.material = m.material
 		this.copperOrder = data.stack.filter(l => l.kind === "copper").map(l => l.key)
-		this.world.add(this.board.group, this.parts, this.solder)
+		this.world.add(this.board.group, this.parts, this.solder, this.boxes, this.paste)
 		this.mats = componentMaterials(this.dimmer)
 		this.index = buildIndex(scene)
 		for (const m of this.board.meshes) if (!m.geometry.boundsTree) m.geometry.computeBoundsTree() // normally built in the worker
@@ -237,8 +260,9 @@ export class BoardEngine {
 			m.visible = (kind === "" || !this.hiddenKinds.has(kind)) && (on || mode === "highlight")
 			m.material = on ? (m.userData.material as THREE.Material) : this.ghost(m.userData.material as THREE.Material)
 		}
-		this.fadeParts(!this.hiddenKinds.has("body") && mode !== "only")
-		this.solder.visible = !this.hiddenKinds.has("solder") && mode !== "only"
+		this.fadeParts(!this.hiddenKinds.has("body") && mode !== "only" && !this.bare)
+		this.solder.visible = !this.hiddenKinds.has("solder") && mode !== "only" && !this.bare
+		this.boxes.visible = !this.bare
 		this.requestRender()
 	}
 
@@ -391,12 +415,14 @@ export class BoardEngine {
 	setNotFitted(components: Set<number>) {
 		this.notFitted = components
 		this.showParts()
+		if (this.boxed.size) this.buildBoxes()
 	}
 
 	// Parts hidden by hand (component indexes): like not-fitted ones, not drawn or picked.
 	setHiddenParts(components: Set<number>) {
 		this.hiddenParts = components
 		this.showParts()
+		if (this.boxed.size) this.buildBoxes()
 	}
 
 	private partShown(component: number | null) {
@@ -404,12 +430,38 @@ export class BoardEngine {
 	}
 
 	private showParts() {
-		for (const mesh of [...this.parts.children, ...this.solder.children]) mesh.visible = this.partShown(mesh.userData.component as number | null)
+		for (const mesh of [...this.parts.children, ...this.solder.children, ...this.boxes.children]) mesh.visible = this.partShown(mesh.userData.component as number | null)
 		this.requestRender()
 	}
 
 	get hasSolder() {
 		return this.solderMaterials !== null
+	}
+
+	// Solder paste (buildPaste), or none. Not picked.
+	setPaste(paste: PasteMesh | null) {
+		for (const m of this.paste.children as THREE.Mesh[]) m.geometry.dispose()
+		this.paste.clear()
+		if (paste && paste.index.length) {
+			this.pasteMat ??= pasteMaterial(this.renderer)
+			const g = new THREE.BufferGeometry()
+			g.setAttribute("position", new THREE.BufferAttribute(paste.positions, 3))
+			g.setAttribute("normal", new THREE.BufferAttribute(paste.normals, 3))
+			g.setAttribute("color", new THREE.BufferAttribute(paste.colors, 3))
+			g.setAttribute("uv", new THREE.BufferAttribute(paste.uvs, 2))
+			g.setIndex(new THREE.BufferAttribute(paste.index, 1))
+			const mesh = new THREE.Mesh(g, this.pasteMat)
+			mesh.raycast = () => {}
+			this.paste.add(mesh)
+		}
+		this.requestRender()
+	}
+
+	// The board bare (parts and their solder joints faded out of view and not picked), or as ever.
+	setBare(bare: boolean) {
+		if (this.bare === bare) return
+		this.bare = bare
+		this.showBoard()
 	}
 
 	// The solder joints (buildSolder): shown with their part, dimmed and lit with it.
@@ -455,6 +507,7 @@ export class BoardEngine {
 		if (!mesh.geometry.boundsTree) mesh.geometry.computeBoundsTree() // STEP geometries are shared: once each
 		this.parts.add(mesh)
 		this.paint(mesh)
+		if (b.component !== null && this.boxed.has(b.component)) this.boxesSoon()
 	}
 
 	// Compiles every shader and uploads every buffer now, so the first frame shown is complete.
@@ -470,6 +523,7 @@ export class BoardEngine {
 		this.dimmer.uniform.value = components === null ? 0 : 1
 		for (const mesh of this.parts.children as THREE.Mesh[]) this.paint(mesh)
 		this.paintSolder()
+		this.paintBoxes()
 		this.requestRender()
 	}
 
@@ -487,10 +541,136 @@ export class BoardEngine {
 		this.requestRender()
 	}
 
+	// Embed looks (component indexes): boxed parts drawn as a dashed box round their bodies with a small solid box at
+	// each corner (the bodies stay pickable, unseen), faded ones desaturated by `desaturate` (0..1). Others as ever.
+	setLooks(boxed: Set<number>, faded: Set<number>, desaturate = FADED_DESATURATE, opacity = FADED_OPACITY) {
+		this.boxed = boxed
+		this.faded = faded
+		this.mats.fade.value = Math.min(1, Math.max(0, desaturate))
+		this.fadedOpacity = Math.round(Math.min(1, Math.max(0.05, opacity)) * 20) / 20 // (steps of 0.05: one material each)
+		for (const mesh of this.parts.children as THREE.Mesh[]) this.paint(mesh)
+		this.buildBoxes()
+		this.requestRender()
+	}
+
+	private boxesSoon() {
+		if (this.boxesDirty) return
+		this.boxesDirty = true
+		setTimeout(() => {
+			this.boxesDirty = false
+			this.buildBoxes()
+			this.requestRender()
+		}, 150)
+	}
+
+	// The boxed parts' outlines: one set of thick lines, dashed on the screen (ScreenDashMaterial), a colour per part
+	// (lit ones blue). Width follows the zoom (render)
+	private buildBoxes() {
+		for (const o of this.boxes.children) {
+			if (o instanceof LineSegments2) o.geometry.dispose()
+			else if (o instanceof THREE.InstancedMesh) o.dispose()
+		}
+		this.boxes.clear()
+		if (this.boxed.size === 0) return
+		this.boxMats ??= {
+			line: new ScreenDashMaterial({ vertexColors: true, linewidth: 1.2, dash: BOX_DASH_PX, gap: BOX_GAP_PX, transparent: true, opacity: 0.85 }),
+			fill: new THREE.MeshBasicMaterial({ color: BOX_LIGHT, transparent: true, opacity: 0.16, depthWrite: false }),
+			cube: new THREE.BoxGeometry(1, 1, 1),
+		}
+		const boxOf = new Map<number, THREE.Box3>()
+		for (const mesh of this.parts.children as THREE.Mesh[]) {
+			const c = mesh.userData.component as number | null
+			if (c === null || !this.boxed.has(c) || !this.partShown(c)) continue
+			if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+			const b = mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrix)
+			const u = boxOf.get(c)
+			if (u) u.union(b)
+			else boxOf.set(c, b)
+		}
+		if (!boxOf.size) return
+		const pos: number[] = [], segs: number[] = []
+		for (const [c, b] of boxOf) {
+			const p = (k: number) => [k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z]
+			for (const [i, j] of BOX_EDGES) {
+				pos.push(...p(i), ...p(j))
+				segs.push(c)
+			}
+		}
+		// The fill: a light see-through cube per box (under the lines)
+		const fill = new THREE.InstancedMesh(this.boxMats.cube, this.boxMats.fill, boxOf.size)
+		const m = new THREE.Matrix4(), q = new THREE.Quaternion()
+		let n = 0
+		for (const b of boxOf.values()) {
+			const size = b.getSize(new THREE.Vector3()).max(new THREE.Vector3(1e-3, 1e-3, 1e-3))
+			fill.setMatrixAt(n++, m.compose(b.getCenter(new THREE.Vector3()), q, size))
+		}
+		fill.instanceMatrix.needsUpdate = true
+		fill.raycast = () => {}
+		fill.renderOrder = 1
+		fill.userData = { component: null }
+		this.boxes.add(fill)
+		const geo = new LineSegmentsGeometry()
+		geo.setPositions(pos)
+		geo.setColors(this.boxColours(segs))
+		const lines = new LineSegments2(geo, this.boxMats.line)
+		lines.raycast = () => {}
+		lines.renderOrder = 2
+		lines.userData = { component: null, segs }
+		this.boxes.add(lines)
+	}
+
+	// Each segment's colour (start and end): light, blue when its part is lit
+	private boxColours(segs: number[]) {
+		const out: number[] = []
+		for (const c of segs) {
+			const col = this.selected !== null && this.selected.has(c) ? BOX_LIT : BOX_LIGHT
+			out.push(col.r, col.g, col.b, col.r, col.g, col.b)
+		}
+		return out
+	}
+
+	private paintBoxes() {
+		for (const o of this.boxes.children) {
+			if (!(o instanceof LineSegments2)) continue
+			;(o.geometry as LineSegmentsGeometry).setColors(this.boxColours(o.userData.segs as number[]))
+		}
+	}
+
+	// A see-through body's depth pre-pass: the same geometry drawn first, depth only (renderOrder 1 before the body's
+	// 2, both in the transparent queue), so the body's colour lands only where it is the nearest surface
+	private prepass(mesh: THREE.Mesh, on: boolean) {
+		let pre = mesh.userData.prepass as THREE.Mesh | undefined
+		if (on && !pre) {
+			pre = new THREE.Mesh(mesh.geometry, this.mats.prepass)
+			pre.raycast = () => {}
+			pre.userData = { prepassOf: mesh }
+			mesh.add(pre)
+			mesh.userData.prepass = pre
+		}
+		if (pre) pre.visible = on
+		if (pre) pre.renderOrder = 1
+		mesh.renderOrder = on ? 2 : 0
+	}
+
 	private paint(mesh: THREE.Mesh) {
 		const component = mesh.userData.component as number | null
 		const body = mesh.userData.body as Board3dBody
 		const lit = this.selected !== null && component !== null && this.selected.has(component)
+		if (mesh.userData.failed) {
+			const edges = mesh.children[0] as THREE.LineSegments | undefined
+			if (edges) edges.visible = !(component !== null && this.boxed.has(component))
+		}
+		if (component !== null && this.boxed.has(component)) {
+			mesh.material = this.mats.missing.fill // unseen, still picked: the box shows it
+			return
+		}
+		const faded = component !== null && this.faded.has(component) && !mesh.userData.failed
+		const o = faded ? Math.round(body.opacity * this.fadedOpacity * 20) / 20 : 1
+		this.prepass(mesh, faded && o < 1)
+		if (faded) {
+			mesh.material = fadedMaterial(this.mats, body.model !== null ? null : body.color, o)
+			return
+		}
 		const tint = component !== null ? this.tints.get(component) : undefined
 		if (tint && !mesh.userData.failed) {
 			mesh.material = flatMaterial(this.mats, tint.color, tint.opacity, lit)
@@ -829,6 +1009,14 @@ export class BoardEngine {
 		if (this.disposed || this.canvas.clientWidth === 0) return
 		const started = performance.now()
 		this.applyView()
+		if (this.boxMats) {
+			// The box outlines: sized to the canvas, a little thicker as the view closes in (1 to 3 px)
+			const m = this.boxMats.line
+			m.resolution.set(this.canvas.clientWidth, this.canvas.clientHeight)
+			const d = Math.max(Math.abs(this.view.distance), 1e-3)
+			if (!this.boxRefDistance) this.boxRefDistance = d
+			m.linewidth = Math.min(3, Math.max(1, 1.2 * Math.sqrt(this.boxRefDistance / d)))
+		}
 		this.renderer.render(this.world, this.camera)
 		if (this.glows.size > 0) {
 			const facing = this.facing()

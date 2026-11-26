@@ -93,9 +93,9 @@ async function openCommit(route: Extract<Route, { kind: "ghCommit" }>): Promise<
 	try {
 		source.onProgress = (done, total) => setOpening({ sha: route.sha, done, total })
 		const files = await source.list()
-		// The project file may have been renamed at this commit: take the folder's .PrjPcb then.
+		// The project file may have been renamed at this commit: take the folder's project file of the same kind then.
 		const prj =
-			new PathIndex(files).get(route.prjPath) ?? files.find(p => dirname(p).toLowerCase() === folder.toLowerCase() && extname(p) === ".prjpcb")
+			new PathIndex(files).get(route.prjPath) ?? files.find(p => dirname(p).toLowerCase() === folder.toLowerCase() && extname(p) === extname(route.prjPath))
 		if (!current()) return
 		if (!prj) {
 			const project = { kind: "ghProject", owner: route.owner, repo: route.repo, prjPath: route.prjPath, branch: null } as const

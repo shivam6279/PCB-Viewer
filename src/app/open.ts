@@ -21,7 +21,7 @@ export async function openSource(source: ProjectSource, handle: FileSystemDirect
 		if (projects.length === 1) return await openProject(source, handle, projects[0]!, parser)
 		if (projects.length > 1) return setScreen({ kind: "pick", source, handle, projects })
 		if ((await findLooseDocuments(source)).length > 0) return await openProject(source, handle, null, parser)
-		setScreen({ kind: "start", error: `No Altium project or documents found in "${source.name}"` })
+		setScreen({ kind: "start", error: `No Altium or KiCad project or documents found in "${source.name}"` })
 	} catch (e) {
 		setScreen({ kind: "start", error: e instanceof Error ? e.message : String(e) })
 	}

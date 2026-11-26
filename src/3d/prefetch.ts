@@ -3,7 +3,8 @@
 // as a project opens (no three.js here), so the 3D tab usually finds it all ready; the view shows its
 // loading screen until it is, then shows the whole board at once. The heavy work runs in the 3D
 // view's own worker (board.worker.ts), never in front of the schematic and PCB views.
-import { wrap, type Remote } from "comlink"
+import { proxy, wrap, type Remote } from "comlink"
+import type { ReadBoard } from "./board-key"
 import type { Parser } from "../parse/parser"
 import type { ProjectData } from "../parse/project-data"
 import type { PcbScene } from "../pcb/scene"
@@ -51,7 +52,7 @@ interface Board3dLoad {
 }
 const boards = new Map<string, { key: string; load: Board3dLoad }>() // per side
 
-export function startBoard3d(key: string, readBoard: () => Promise<Uint8Array>, side: Side = "primary"): Board3dLoad {
+export function startBoard3d(key: string, readBoard: ReadBoard, side: Side = "primary"): Board3dLoad {
 	const known = boards.get(side)
 	if (known?.key === key) return known.load
 	workers.get(side)?.terminate()
@@ -59,7 +60,10 @@ export function startBoard3d(key: string, readBoard: () => Promise<Uint8Array>, 
 	const remote = wrap<BoardWorkerApi>(w)
 	workers.set(side, { remote, terminate: () => w.terminate() })
 	const progress = { done: 0, total: 0 }
-	const board = readBoard().then(bytes => remote.open(bytes))
+	const files = readBoard.files
+	const board = readBoard().then(async bytes =>
+		files ? remote.open(bytes, { boardPath: files.boardPath, files: await files.list() }, proxy((path: string) => files.read(path))) : remote.open(bytes),
+	)
 	const geometry = board.then(() => remote.geometry())
 	const models = board.then(async b => {
 		progress.total = b.models.length
@@ -82,7 +86,7 @@ export function startBoard3d(key: string, readBoard: () => Promise<Uint8Array>, 
 	return load
 }
 
-export function load3d(parser: Parser, data: ProjectData, boardKey: string, readBoard: () => Promise<Uint8Array>, side: Side = "primary"): Load3d {
+export function load3d(parser: Parser, data: ProjectData, boardKey: string, readBoard: ReadBoard, side: Side = "primary"): Load3d {
 	let load = loads.get(data)
 	if (load) return load
 	const early = startBoard3d(boardKey, readBoard, side)

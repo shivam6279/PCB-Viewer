@@ -126,7 +126,7 @@ export function boardParts(components: PcbComponent[], compiled: CompiledProject
 			footprint: p.footprint || c?.footprint || "",
 			libraryItem: p.libraryItem ?? c?.libraryItem,
 			kind: c?.kind ?? p.kind,
-			parameters: c?.parameters ?? [],
+			parameters: c?.parameters ?? p.parameters ?? [],
 			ref: c ? { kind: "component", id: c.id } : { kind: "pcbComponent", index },
 		}
 	})

@@ -9,7 +9,7 @@ import type { ProjectSource } from "../source/types"
 import { useAppStore, type ViewTab } from "../app/store"
 import { whenIdle } from "../app/idle"
 import { stripExt } from "../source/paths"
-import { boardKey } from "../3d/board-key"
+import { boardKey, boardReader } from "../3d/board-key"
 import { usePane, usePaneData } from "../app/pane"
 import { ChannelTabs } from "./ChannelTabs"
 
@@ -60,7 +60,7 @@ export function ViewArea({ source, parser, project, tab, activeSheetId, activePc
 				<div className={pane("3d")}>
 					{pcb ? (
 						<Suspense fallback={<div className="view-message">Loading board…</div>}>
-							<View3d parser={parser} active={tab === "3d"} board={boardKey(source, pcb.path)} readBoard={() => source.read(pcb.path)} variants={project.variants} name={stripExt(pcb.path)} />
+							<View3d parser={parser} active={tab === "3d"} board={boardKey(source, pcb.path)} readBoard={boardReader(source, pcb.path)} variants={project.variants} name={stripExt(pcb.path)} />
 						</Suspense>
 					) : (
 						<div className="view-message">No board</div>

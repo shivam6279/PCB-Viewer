@@ -29,5 +29,22 @@ export function dimmable<T extends THREE.Material>(m: T, dimmer: Dimmer): T {
 	return m
 }
 
+// Rewrites a material's shader so it draws desaturated: amount.value of its colour taken away (0 = as it is, 1 =
+// grey), at full opacity (a part not there yet, shown as its model). One shared uniform: a change is one number.
+export function desaturated<T extends THREE.Material>(m: T, amount: { value: number }): T {
+	m.onBeforeCompile = shader => {
+		shader.uniforms.uFade = amount
+		shader.fragmentShader = "uniform float uFade;\n" + shader.fragmentShader.replace(
+			"#include <dithering_fragment>",
+			`#include <dithering_fragment>
+	float fadeLum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+	gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(fadeLum), uFade);`,
+		)
+	}
+	m.customProgramCacheKey = () => "faded"
+	m.needsUpdate = true
+	return m
+}
+
 // A colour from the board (sRGB) for three.js.
 export const srgb = (c: readonly number[]) => new THREE.Color().setRGB(c[0]!, c[1]!, c[2]!, THREE.SRGBColorSpace)

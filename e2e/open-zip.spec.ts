@@ -24,7 +24,7 @@ test("opening a zip parses in the worker and shows the project tree", async ({ p
 	await expect(page.getByLabel("PCB view").locator(".pcb-view")).toBeVisible()
 
 	await page.getByLabel("Back to start").click()
-	await expect(page.getByText(/Drop an Altium project folder/)).toBeVisible()
+	await expect(page.getByText(/Drop an Altium or KiCad project folder/)).toBeVisible()
 	await expect(page).toHaveTitle("PCBV")
 	expect(errors).toEqual([])
 })

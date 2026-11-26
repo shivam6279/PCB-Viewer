@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { kicadSheetContext } from "../kicad/sheet-context"
 import { GitCommitSource } from "../github/commit-source"
 import { useAppStore, type Selection } from "../app/store"
 import { usePane, usePaneData, usePaneSelection, type ViewLink } from "../app/pane"
@@ -22,7 +23,8 @@ type LoadState = { status: "loading" } | { status: "error"; message: string } | 
 // Rendered sheet instances per source (a sheet differs per REPEAT channel), so flipping back is instant.
 const cache = new WeakMap<ProjectSource, Map<string, Promise<Prepared>>>()
 
-export function loadSheet(source: ProjectSource, project: ProjectSummary, docPath: string, channel: Channel | null, parser: Parser): Promise<Prepared> {
+// nodeId: the sheet instance shown (a KiCad sheet's drawing sheet names its place: its path and page).
+export function loadSheet(source: ProjectSource, project: ProjectSummary, docPath: string, channel: Channel | null, parser: Parser, nodeId?: string): Promise<Prepared> {
 	let perSource = cache.get(source)
 	if (!perSource) cache.set(source, (perSource = new Map()))
 	// Title blocks show the variant shown (=VariantName) and the commit (=VersionControl_RevNumber).
@@ -32,11 +34,13 @@ export function loadSheet(source: ProjectSource, project: ProjectSummary, docPat
 		VersionControl_ProjFolderRevNumber: source instanceof GitCommitSource ? source.sha.slice(0, 7) : "",
 		ModifiedDate: "", // not known here: left blank rather than shown as the raw =ModifiedDate
 	}
-	const key = `${channel ? `${docPath}#${channel.name}` : docPath}|${variantName ?? ""}`
+	const kicadSheet = /\.kicad_sch$/i.test(docPath)
+	const key = `${channel ? `${docPath}#${channel.name}` : docPath}|${variantName ?? ""}${kicadSheet && nodeId ? `|${nodeId}` : ""}`
 	let pending = perSource.get(key)
 	if (!pending) {
 		pending = (async () => {
 			const [bytes, projectBytes] = await Promise.all([source.read(docPath), project.prjPath ? source.read(project.prjPath) : null])
+			const kicad = /\.kicad_sch$/i.test(docPath) ? await kicadSheetContext(source, project, docPath, nodeId ?? null, projectBytes) : null
 			const svg = await parser.renderSheetSvg(bytes, {
 				documentName: basename(docPath),
 				projectBytes,
@@ -44,6 +48,7 @@ export function loadSheet(source: ProjectSource, project: ProjectSummary, docPat
 				channel,
 				variantName,
 				parameters,
+				...kicad,
 			})
 			return prepareSheetSvg(svg)
 		})()
@@ -101,7 +106,7 @@ export function SchematicView({ source, project, node, parser }: {
 		}
 		let current = true
 		setState({ status: "loading" })
-		loadSheet(source, project, docPath, channelName === null ? null : channelOf(project.hierarchy, node.id), parser).then(
+		loadSheet(source, project, docPath, channelName === null ? null : channelOf(project.hierarchy, node.id), parser, node.id).then(
 			sheet => current && setState({ status: "ready", sheet }),
 			e => current && setState({ status: "error", message: e instanceof Error ? e.message : String(e) }),
 		)

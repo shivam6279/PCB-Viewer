@@ -8,6 +8,7 @@ import { Home } from "./Home"
 import { ProjectPicker } from "./ProjectPicker"
 import { Viewer } from "./Viewer"
 import { IndexNotice } from "./IndexNotice"
+import { devOpen } from "./dev-open"
 
 export default function App() {
 	const kind = useAppStore(s => s.screen.kind)
@@ -20,6 +21,7 @@ export default function App() {
 			.getState()
 			.restore()
 			.then(() => applyRoute(currentRoute()))
+			.then(() => devOpen())
 		const onHash = () => void applyRoute(currentRoute())
 		window.addEventListener("hashchange", onHash)
 		return () => window.removeEventListener("hashchange", onHash)

@@ -4,13 +4,14 @@
 import * as THREE from "three"
 import type { Board3d, Board3dBody, Rgb } from "./board3d"
 import { MM, type BoardFrame } from "./frame"
-import { dimmable, srgb, type Dimmer } from "./materials"
+import { desaturated, dimmable, srgb, type Dimmer } from "./materials"
 import type { StepMesh } from "./step-mesh"
 
 const DEG = Math.PI / 180
 
 // Altium's placement of a body's model, in world mm (see Board3dBody).
 export function bodyMatrix(b: Board3dBody, f: BoardFrame): THREE.Matrix4 {
+	if (b.place) return new THREE.Matrix4().makeTranslation(-f.cx * MM, -f.cy * MM, 0).multiply(new THREE.Matrix4().fromArray(b.place))
 	const model = new THREE.Matrix4().makeRotationZ(b.rz * DEG)
 		.multiply(new THREE.Matrix4().makeRotationY(b.ry * DEG))
 		.multiply(new THREE.Matrix4().makeRotationX(b.rx * DEG))
@@ -70,6 +71,11 @@ export interface ComponentMaterials {
 	lit: THREE.MeshPhongMaterial // the same, never dimmed: the selected part
 	flat: Map<string, THREE.MeshPhongMaterial> // extruded bodies, by colour + opacity + lit
 	translucent: Map<string, THREE.MeshPhongMaterial> // STEP bodies with an opacity below 1
+	faded: Map<string, THREE.MeshPhongMaterial> // desaturated bodies (embed: a part not placed yet), by colour + opacity
+	fade: { value: number } // how desaturated they are (0..1)
+	// Depth only, no colour: drawn first under a see-through faded body so only its outer surface shows (no inside
+	// faces, back faces or overlapping shells blended in)
+	prepass: THREE.MeshBasicMaterial
 	// A part whose model couldn't be read: its space drawn as a dashed outline in "missing" magenta (it
 	// has to stand out on gold pads and any mask colour; lit: selected, white), the
 	// inside invisible but still picked.
@@ -94,7 +100,23 @@ export function componentMaterials(dimmer: Dimmer): ComponentMaterials {
 	const make = () => new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x000000, side: THREE.DoubleSide })
 	const edge = (color: number) => new THREE.LineDashedMaterial({ color, dashSize: 0.5, gapSize: 0.3 })
 	const missing = { fill: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }), edge: edge(0xff3fd2), edgeLit: edge(0xffffff) }
-	return { dimmer, solid: dimmable(make(), dimmer), lit: make(), flat: new Map(), translucent: new Map(), missing }
+	return { dimmer, solid: dimmable(make(), dimmer), lit: make(), flat: new Map(), translucent: new Map(), faded: new Map(), fade: { value: 0.85 }, prepass: new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, transparent: true, side: THREE.DoubleSide }), missing }
+}
+
+// A body drawn desaturated: a STEP model's own colours (color null) or an extruded body's colour, washed out
+export function fadedMaterial(mats: ComponentMaterials, color: Rgb | null, opacity: number): THREE.MeshPhongMaterial {
+	const key = `${color ? color.join(",") : "step"}|${opacity}`
+	let m = mats.faded.get(key)
+	if (!m) {
+		m = color
+			? new THREE.MeshPhongMaterial({ color: srgb(color), specular: 0x000000, transparent: opacity < 1, opacity })
+			: new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x000000, side: THREE.DoubleSide, transparent: opacity < 1, opacity })
+		// See-through: drawn over its own depth pre-pass (prepass), so only the nearest surface passes the depth test
+		if (opacity < 1) m.depthWrite = false
+		desaturated(m, mats.fade)
+		mats.faded.set(key, m)
+	}
+	return m
 }
 
 export function flatMaterial(mats: ComponentMaterials, color: Rgb, opacity: number, lit: boolean): THREE.MeshPhongMaterial {

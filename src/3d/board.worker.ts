@@ -5,15 +5,19 @@
 import { expose, transfer } from "comlink"
 import { BufferAttribute, BufferGeometry } from "three"
 import { MeshBVH } from "three-mesh-bvh"
-import type { AltiumBinaryPcbDoc } from "altiumts"
-import { parsePcb } from "../parse/extract-pcb"
-import { buildPcbScene, type PcbScene } from "../pcb/scene"
-import { extractBoard3d, stepBytes, type Board3d } from "./board3d"
+import { openBoard, type OpenBoard } from "../parse/board"
+import type { PcbScene } from "../pcb/scene"
+import type { ModelFiles } from "../kicad/board3d"
+import { fetchLibraryModel } from "../kicad/library-models"
+import type { Board3d } from "./board3d"
 import { buildBoardGeometry, buildHighlightGeometry, type GeoMesh } from "./board-geometry"
 import { estimateStep, exportStep, type StepEstimate, type StepExportOptions } from "./step-export/export-step"
 import type { StepQuality } from "./step-export/options"
 
-let doc: AltiumBinaryPcbDoc | null = null
+let doc: OpenBoard | null = null
+// Reads a file of the project (a KiCad board's model files), on the page.
+type ReadFile = (path: string) => Promise<Uint8Array>
+let readFile: ReadFile | null = null
 let scene: PcbScene | null = null
 let board: Board3d | null = null
 let models: Map<string, Uint8Array | null> | null = null // the embedded STEP files, read once asked for
@@ -32,10 +36,11 @@ function withBvh(m: GeoMesh): GeoMesh {
 }
 
 const api = {
-	open(bytes: Uint8Array): Board3d {
-		doc = parsePcb(bytes)
-		scene = buildPcbScene(doc)
-		board = extractBoard3d(doc)
+	open(bytes: Uint8Array, where?: ModelFiles, read?: ReadFile): Board3d {
+		doc = openBoard(bytes)
+		scene = doc.scene()
+		board = doc.board3d(where ?? null)
+		readFile = read ?? null
 		models = null
 		estimates.clear()
 		return board
@@ -47,7 +52,7 @@ const api = {
 		return transfer(g, buffersOf(g.meshes))
 	},
 	async stepModel(key: string) {
-		const bytes = doc ? await stepBytes(doc, key) : null
+		const bytes = await modelBytes(key)
 		return bytes ? transfer(bytes, [bytes.buffer as ArrayBuffer]) : null
 	},
 	// The board as a STEP assembly (see exportStep), every embedded model read from the board.
@@ -71,10 +76,17 @@ const api = {
 		return transfer(meshes, buffersOf(meshes))
 	},
 }
+async function modelBytes(key: string): Promise<Uint8Array | null> {
+	if (!doc) return null
+	if (key.startsWith("file:")) return readFile ? readFile(key.slice(5)).catch(() => null) : null
+	const lib = /^lib:(\d+):(\d+):(.+)$/.exec(key)
+	if (lib) return fetchLibraryModel(Number(lib[1]), Number(lib[2]), lib[3]!)
+	return doc.embeddedModel(key)
+}
 async function stepFiles() {
 	if (!models) {
 		const read = new Map<string, Uint8Array | null>()
-		for (const m of board!.models) read.set(m.key, await stepBytes(doc!, m.key))
+		for (const m of board!.models) read.set(m.key, await modelBytes(m.key))
 		models = read
 	}
 	return models

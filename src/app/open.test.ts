@@ -32,7 +32,7 @@ test("loose documents open without a project", async () => {
 
 test("nothing usable returns to start with an error", async () => {
 	await openSource(new MemorySource("empty", [["notes.txt", enc("")]]), null, parser)
-	expect(useAppStore.getState().screen).toEqual({ kind: "start", error: 'No Altium project or documents found in "empty"' })
+	expect(useAppStore.getState().screen).toEqual({ kind: "start", error: 'No Altium or KiCad project or documents found in "empty"' })
 })
 
 test("parser failures surface on the start page", async () => {

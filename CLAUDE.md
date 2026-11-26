@@ -75,6 +75,20 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   no part: via grids line up by chance). PCB: matched LAYER BY LAYER (a block is on one layer, shown only
   with it): loose objects + shifted parts (same turn/side, on their side copper layer); vias on Multi-Layer.
   Drawn as one box here, dashed box there, arrow. SCH: record markup made position-relative by `sch-moves.ts`.
+- `src/kicad/` KiCad 6+ projects, read into the same shapes as Altium's (no altiumts): `sexpr.ts` (the
+  S-expression reader), `pcb.ts` (.kicad_pcb -> PcbScene/PcbData; mm y-down -> mils y-up; layers get the
+  scene's keys F.Cu->TOP, In1.Cu->MID-LAYER1, F.SilkS->TOPOVERLAY..., the rest keep KiCad names),
+  `board3d.ts` (stackup, colours, models placed by a whole matrix `Board3dBody.place`: embedded
+  kicad-embed:// (zstd), project files, else `library-models.ts`: KiCad's standard models from the
+  kicad-packages3D GitLab API at the release of the board's KiCad version, cached in IndexedDB),
+  `schematic.ts` (.kicad_sch -> SheetData: local labels = net labels, global labels and power = power,
+  hierarchical labels = ports, sheet pins = entries; per-instance references; bus aliases),
+  `render-sheet.ts` (SVG with the same data-i/k/o tags, so the view, PDF and diff work unchanged),
+  `project.ts` (.kicad_pro; sheets found from the root sheet). Format chosen by the bytes:
+  `src/parse/board.ts`, `src/parse/sheet.ts`. Compile: `naming.kicad` gives KiCad's net names
+  ("/Sheet/NAME", "Net-(R1-Pad2)"), bus members joined by name, scope always hierarchical. Checked
+  against netlists KiCad itself exports (`tests/corpus/kicad-compile.test.ts`, KiCad demos at
+  `D:/Projects/KiCad-demos`, netlists by `kicad-cli sch export netlist` into scratch/kicad-ref).
 - `src/source/` project sources (folder, dropped entries, zip). `src/model/` hierarchy, project load,
   per-sheet connectivity, project net compile (`compile.ts`). `src/parse/` altiumts wrappers, the parse
   worker (`parse.worker.ts` via Comlink) and `project-data.ts` (sheets + compile + board, built once).

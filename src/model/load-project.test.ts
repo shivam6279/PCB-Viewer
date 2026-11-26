@@ -79,3 +79,30 @@ test("loose mode builds a summary from bare documents", async () => {
 	expect(p.documents.map(d => d.name).sort()).toEqual(["Board.PcbDoc", "Top.SchDoc"])
 	expect(p.hierarchy.map(n => n.label)).toEqual(["Top.SchDoc (Top)"])
 })
+
+test("a KiCad project: found by its .kicad_pro, its board and every sheet below its root sheet", async () => {
+	const { localParser } = await import("../parse/parser")
+	const sheet = (sheets: [string, string][]) =>
+		`(kicad_sch (version 20250114) (uuid "r") ${sheets.map(([name, file]) => `(sheet (at 0 0) (size 10 10) (uuid "u-${name}") (property "Sheetname" "${name}") (property "Sheetfile" "${file}"))`).join(" ")})`
+	const src = new MemorySource("demo", [
+		["Board/Board.kicad_pro", enc("{}")],
+		["Board/Board.kicad_sch", enc(sheet([["Power", "sch/power.kicad_sch"], ["Io", "io.kicad_sch"]]))],
+		["Board/sch/power.kicad_sch", enc(sheet([["Reg", "sch/reg.kicad_sch"]]))],
+		["Board/sch/reg.kicad_sch", enc(sheet([]))],
+		["Board/io.kicad_sch", enc(sheet([]))],
+		["Board/unused.kicad_sch", enc(sheet([]))],
+		["Board/Board.kicad_pcb", enc("(kicad_pcb (version 20241229))")],
+	])
+	expect(await findProjects(src)).toEqual(["Board/Board.kicad_pro"])
+	const p = await loadProject(src, "Board/Board.kicad_pro", localParser)
+	expect(p.name).toBe("Board")
+	expect(p.documents.map(d => [d.path, d.kind, d.exists])).toEqual([
+		["Board/Board.kicad_pcb", "pcb", true],
+		["Board/Board.kicad_sch", "sch", true],
+		["Board/sch/power.kicad_sch", "sch", true],
+		["Board/io.kicad_sch", "sch", true],
+		["Board/sch/reg.kicad_sch", "sch", true],
+	])
+	expect(p.hierarchy.map(n => [n.fileName, n.children.map(c => `${c.designator}:${c.fileName}:${c.children.map(g => g.designator).join(",")}`)])).toEqual([["Board.kicad_sch", ["Power:power.kicad_sch:Reg", "Io:io.kicad_sch:"]]])
+	expect(docKind("x.kicad_sch")).toBe("sch")
+})

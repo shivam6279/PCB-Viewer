@@ -12,6 +12,7 @@ import { whenIdle } from "../app/idle"
 import { HIDDEN_3D_BY_DEFAULT, ObjectsPanel, type Objects3dState } from "./ObjectsPanel"
 import { ViewCube } from "./ViewCube"
 import { load3d, type Loaded3d } from "./prefetch"
+import type { ReadBoard } from "./board-key"
 import type { GeoMesh } from "./board-geometry"
 import { drawMeasure, drawSnapMarker, measureAt, type DrawnMeasure } from "../measure/draw"
 import { MeasureBar, MeasureLegend } from "../measure/MeasureBar"
@@ -49,7 +50,7 @@ export function View3d({
 	parser: Parser
 	active: boolean
 	board: string // boardKey: which board, so the load started when the project opened is found
-	readBoard(): Promise<Uint8Array>
+	readBoard: ReadBoard
 	variants?: ProjectVariant[]
 	name?: string
 }) {
@@ -229,8 +230,9 @@ export function View3d({
 		// Double-click selects the net of the copper under the cursor (a part's pin: looking past its body).
 		// With Shift it adds the net to those highlighted (or takes an added one away again); the oldest
 		// added goes when MAX_NETS are lit.
+		const embedded = () => useEmbed3d.getState().onPick !== null // a host app drives the view: clicks pick parts only
 		const onDouble = (ev: MouseEvent) => {
-			if (sideBySide || measuringRef.current) return
+			if (sideBySide || measuringRef.current || embedded()) return
 			const net = e.netAt(ev.clientX, ev.clientY)
 			if (!net) return
 			const state = useAppStore.getState()
@@ -264,6 +266,7 @@ export function View3d({
 			})
 		}
 		const hover = (shift: boolean) => {
+			if (embedded()) return glowTo(null)
 			let net = pointer && shift ? e.netAt(pointer.x, pointer.y, true) : null
 			if (shift && held && !held.armed && pointer) {
 				if (held.quiet === undefined) held.quiet = net
@@ -372,7 +375,8 @@ export function View3d({
 		canvas.current?.setAttribute("data-not-fitted", String(hidden.size))
 	}, [ready, scene, variants, variant])
 
-	// Parts hidden by hand (Inspector / Objects panel), by partKey.
+	// Parts hidden by hand (Inspector / Objects panel), by partKey; and by an embedding host, by designator.
+	const embedHidden = useEmbed3d(s => s.hidden)
 	useEffect(() => {
 		if (!ready || !scene) return
 		const hidden = new Set<number>()
@@ -380,8 +384,11 @@ export function View3d({
 			const i = partIndex(scene, key)
 			if (i >= 0) hidden.add(i)
 		}
+		scene.components.forEach((c, i) => {
+			if (embedHidden.has(c.designator)) hidden.add(i)
+		})
 		ready.setHiddenParts(hidden)
-	}, [ready, scene, hiddenParts])
+	}, [ready, scene, hiddenParts, embedHidden])
 
 	const highlight = useMemo(() => (scene && data ? pcbHighlight(scene, selection, data.compiled) : null), [scene, selection, data])
 	// The selected net's name: a net, or the net of a selected track, via or pad.
@@ -527,6 +534,10 @@ export function View3d({
 	// Driven from outside (embed): its lit parts, tints and left-drag mode, by designator.
 	const embedLit = useEmbed3d(s => s.lit)
 	const embedTints = useEmbed3d(s => s.tints)
+	const embedBoxed = useEmbed3d(s => s.boxed)
+	const embedFaded = useEmbed3d(s => s.faded)
+	const embedDesaturate = useEmbed3d(s => s.desaturate)
+	const embedFadedOpacity = useEmbed3d(s => s.fadedOpacity)
 	const embedLeftPans = useEmbed3d(s => s.leftPans)
 	const indexOf = useMemo(() => new Map((scene?.components ?? []).map((c, i) => [c.designator, i] as const)), [scene])
 	useEffect(() => {
@@ -548,6 +559,11 @@ export function View3d({
 		}
 		ready.setTints(tints)
 	}, [ready, embedTints, indexOf])
+	useEffect(() => {
+		if (!ready) return
+		const idx = (refs: Set<string>) => new Set([...refs].map(d => indexOf.get(d)).filter((i): i is number => i !== undefined))
+		ready.setLooks(idx(embedBoxed), idx(embedFaded), embedDesaturate, embedFadedOpacity)
+	}, [ready, embedBoxed, embedFaded, embedDesaturate, embedFadedOpacity, indexOf])
 	useEffect(() => {
 		if (ready) ready.leftPans = embedLeftPans
 	}, [ready, embedLeftPans])
@@ -586,6 +602,7 @@ export function View3d({
 		ready?.setActive(active)
 		if (!active) return
 		const key = (e: KeyboardEvent) => {
+			if (useEmbed3d.getState().onPick !== null) return // embedded: the host's page, not the viewer's shortcuts
 			if ((e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]")) return
 			if (measureKey(e, tool)) return
 			if (e.key === "Escape") useAppStore.getState().select(null)
@@ -631,14 +648,15 @@ export function View3d({
 	}, [active, ready])
 
 	const status = ready ? "ready" : loaded === null ? "none" : "loading"
+	const embedded = useEmbed3d(s => s.onPick !== null) // a host app's frame: just the board, none of the viewer's tools
 	return (
 		<div className={`view3d${measuring ? " measuring" : ""}`} data-status={status}>
 			{/* Hidden until ready, then left to inherit: "visible" here would show it through the home screen
 			    while the viewer is parked behind it (visibility: hidden on the host). */}
 			<canvas ref={canvas} className="view3d-canvas" style={{ visibility: ready ? undefined : "hidden" }} />
 			<canvas ref={overlay} className="measure-overlay" aria-hidden="true" />
-			{ready && measuring && <MeasureBar view="3d" />}
-			{ready && measuring && <MeasureLegend />}
+			{ready && measuring && !embedded && <MeasureBar view="3d" />}
+			{ready && measuring && !embedded && <MeasureLegend />}
 			{status === "loading" && (
 				<div className="view3d-loading" role="status">
 					<div className="view3d-spinner" />
@@ -651,9 +669,9 @@ export function View3d({
 				</div>
 			)}
 			{status === "none" && <div className="view-message">This project has no board</div>}
-			{ready && <ProjectionToggle value={projection} shifted={panelOpen} />}
-			{ready && <ViewCube engine={ready} />}
-			{ready && (layerView.mode !== "all" || layerNote > 0) && (
+			{ready && !embedded && <ProjectionToggle value={projection} shifted={panelOpen} />}
+			{ready && !embedded && <ViewCube engine={ready} />}
+			{ready && !embedded && (layerView.mode !== "all" || layerNote > 0) && (
 				<div className={`view3d-layer-badge${measuring ? " raised" : ""}`} role="status" data-layer={layerView.current} data-mode={layerView.mode}>
 					<i style={{ background: scene?.layers.find(l => l.key === layerView.current)?.color }} />
 					{scene?.layers.find(l => l.key === layerView.current)?.name ?? layerView.current}
@@ -661,6 +679,7 @@ export function View3d({
 				</div>
 			)}
 			{ready &&
+				!embedded &&
 				labelled.map(l => (
 					<div
 						key={l.net}
@@ -673,18 +692,18 @@ export function View3d({
 						{l.net}
 					</div>
 				))}
-			{ready && hoverNet && !labelled.some(l => l.net === hoverNet) && (
+			{ready && !embedded && hoverNet && !labelled.some(l => l.net === hoverNet) && (
 				<div ref={hoverTag} className="view3d-net-tag" role="status" aria-label="Hovered net">
 					{hoverNet}
 				</div>
 			)}
-			{ready && hiddenParts.size > 0 && (
+			{ready && !embedded && hiddenParts.size > 0 && (
 				<button className="pcb-mirror-badge" onClick={() => useAppStore.getState().setView3dPanelOpen(true)}>
 					<EyeOff size={14} />
 					{hiddenParts.size} {hiddenParts.size === 1 ? "part" : "parts"} hidden
 				</button>
 			)}
-			{ready && panelOpen && (
+			{ready && !embedded && panelOpen && (
 				<ObjectsPanel
 					state={objects}
 					onSide={side => {

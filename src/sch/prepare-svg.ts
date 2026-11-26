@@ -23,7 +23,8 @@ export function prepareSheetSvg(svgText: string): { markup: string; viewBox: Vie
 
 	// Net labels are drawn last, over the wires, buses and parts they sit on, so a name is never hidden.
 	const content = svg.querySelector("[data-sheet-content]")
-	if (content) for (const label of [...content.querySelectorAll(':scope > g[data-k="25"]')]) content.appendChild(label)
+	// (A KiCad sheet is drawn in KiCad's own layer order already.)
+	if (content && svg.getAttribute("data-renderer") !== "kicad") for (const label of [...content.querySelectorAll(':scope > g[data-k="25"]')]) content.appendChild(label)
 
 	const [x = 0, y = 0, w = 0, h = 0] = (svg.getAttribute("viewBox") ?? "").split(/[\s,]+/).map(Number)
 	svg.removeAttribute("width")

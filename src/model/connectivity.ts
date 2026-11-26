@@ -52,12 +52,45 @@ export interface SheetConnectivity {
 }
 
 // "D[0..7]" -> D0 ... D7; "OUT[3..1]" -> OUT3, OUT2, OUT1. Null for a plain name.
+// A group (KiCad): "I2C{SCL SDA}" -> I2C.SCL, I2C.SDA; "{CLK D[0..1]}" -> CLK, D0, D1.
 export function expandBusName(name: string): string[] | null {
+	const group = busGroup(name.trim())
+	if (group) {
+		const members = group.members.flatMap(m => expandBusName(m) ?? [m])
+		return members.length ? members.map(m => (group.prefix ? `${group.prefix}.${m}` : m)) : null
+	}
 	const m = /^(.*?)\[\s*(\d+)\s*\.\.\s*(\d+)\s*\]$/.exec(name.trim())
 	if (!m) return null
 	const [from, to] = [Number(m[2]), Number(m[3])]
 	const step = from <= to ? 1 : -1
 	return Array.from({ length: Math.abs(to - from) + 1 }, (_, k) => `${m[1]}${from + k * step}`)
+}
+
+// "PREFIX{A B ~{C}}" -> prefix and members; members may carry braces of their own (overbar markup, ~{C}).
+// The prefix's opening brace must close at the very end; null otherwise.
+export function busGroup(name: string): { prefix: string; members: string[] } | null {
+	const open = name.search(/(?<![~^_])\{/)
+	if (open < 0 || !name.endsWith("}") || /\s/.test(name.slice(0, open))) return null
+	const members: string[] = []
+	let depth = 0
+	let current = ""
+	for (let k = open + 1; k < name.length; k++) {
+		const ch = name[k]!
+		if (ch === "{") depth++
+		if (ch === "}") {
+			if (depth === 0) {
+				if (k !== name.length - 1) return null
+				break
+			}
+			depth--
+		}
+		if (depth === 0 && /[\s,]/.test(ch)) {
+			if (current) members.push(current)
+			current = ""
+		} else current += ch
+	}
+	if (current) members.push(current)
+	return members.length ? { prefix: name.slice(0, open), members } : null
 }
 
 const EPS = 0.01

@@ -65,7 +65,7 @@ function useSchDeltas(base: DeltaSide | null, nodeBase: HierarchyNode | null, ot
 		let live = true
 		setDeltas(null)
 		const groups = async (s: DeltaSide, n: HierarchyNode) => {
-			const sheet = await loadSheet(s.source, s.project, n.docPath!, channelOf(s.project.hierarchy, n.id), s.parser)
+			const sheet = await loadSheet(s.source, s.project, n.docPath!, channelOf(s.project.hierarchy, n.id), s.parser, n.id)
 			const doc = new DOMParser().parseFromString(sheet.markup, "image/svg+xml")
 			return {
 				width: sheet.viewBox.w,

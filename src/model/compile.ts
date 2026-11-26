@@ -42,7 +42,7 @@ export interface CompiledNet {
 	names: string[] // every name the net carries anywhere (labels, ports, power ports)
 	aliases: NetAlias[] // its names other than the physical one, with the sheet instances that use each
 	occurrences: NetOccurrence[]
-	pins: { component: string; pin: string; path: string }[] // physical designator, pin designator, component source path
+	pins: { component: string; pin: string; path: string; name?: string; unit?: string }[] // physical designator, pin designator, component source path, pin name
 	nameCandidates?: NameCandidate[] // every name it could take, where (the physical name is chosen from these)
 }
 
@@ -157,6 +157,9 @@ export interface NetNaming {
 	higherLevelFirst: boolean // NameNetsHierarchically: a name on a higher sheet wins
 	powerFirst: boolean // PowerPortNamesTakePriority: power port names win over net labels
 	sheetNumbers: boolean // AppendSheetNumberToLocalNets
+	// KiCad's net names: a sheet's own names under its sheet path ("/Power/EN"), global labels and power as
+	// they are, an unnamed net by one of its pins ("Net-(R1-Pad2)", "unconnected-(J1-Pad3)").
+	kicad?: boolean
 }
 
 const DEFAULT_NAMING: NetNaming = { ports: true, entries: true, higherLevelFirst: true, powerFirst: true, sheetNumbers: false }
@@ -385,6 +388,8 @@ export function compileProject({ instances, sheets, designatorFormat, padNets, b
 
 	// Bus members: within each unified bus, the nets at the same position are one net.
 	const busMembers = new Map<string, string>() // `${bus root}|${position}` -> first net key
+	// KiCad: a label on a bus names its members ("ADR[0..3]" -> ADR2 is the bus's position 2), as a net label would.
+	const busMemberNames = new Map<string, NameCandidate[]>() // `${bus root}|${position}` -> names
 	for (const inst of instances) {
 		const c = connectivityOf(inst.docPath)
 		const d = depth(inst)
@@ -395,6 +400,24 @@ export function compileProject({ instances, sheets, designatorFormat, padNets, b
 			// A label on the bus names it; otherwise its ports/entries do. Highest level wins.
 			for (const { name, rank } of [...b.labels.map(name => ({ name, rank: 0 })), ...[...b.ports, ...b.entries.map(e => e.name)].map(name => ({ name, rank: 1 }))])
 				if (!draft.name || d < draft.name.depth || (d === draft.name.depth && rank < draft.name.rank)) draft.name = { name, depth: d, rank }
+			if (naming.kicad)
+				for (const label of b.labels)
+					expandBusName(label)?.forEach((name, position) => {
+						const slot = `${root}|${position}`
+						const list = busMemberNames.get(slot) ?? busMemberNames.set(slot, []).get(slot)!
+						list.push({ name, kind: "label", depth: d, instanceId: inst.id, channel: inst.channel, docOrder: 0 })
+					})
+			// KiCad: a bus's members are nets by their names on the sheet: DQ3 of "DQ[0..31]" is DQ3 of
+			// "DQ[0..15]" and of any wire labelled DQ3 there.
+			if (naming.kicad)
+				for (const label of [...b.labels, ...b.ports, ...b.entries.map(e => e.name)])
+					expandBusName(label)?.forEach((name, position) => {
+						const slot = `${root}|${position}`
+						const member = `member:${inst.id}:${name.toUpperCase()}`
+						const first = busMembers.get(slot)
+						if (first) nets.union(first, member)
+						else busMembers.set(slot, member)
+					})
 			for (const [position, ids] of b.members)
 				for (const id of ids) {
 					const k = netKey(inst.id, id)
@@ -406,6 +429,11 @@ export function compileProject({ instances, sheets, designatorFormat, padNets, b
 				}
 		}
 	}
+
+	if (naming.kicad)
+		for (const inst of instances)
+			for (const net of connectivityOf(inst.docPath).nets)
+				for (const name of [...net.labels, ...net.ports]) nets.union(netKey(inst.id, net.id), `member:${inst.id}:${name.toUpperCase()}`)
 
 	// Repeat entries: each channel's net joins the parent's net or bus element of its channel's name.
 	for (const { childKey, parentId, element } of repeatJoins) {
@@ -481,7 +509,7 @@ export function compileProject({ instances, sheets, designatorFormat, padNets, b
 	// Gather the global nets, with every name each one could take.
 	interface Draft {
 		occurrences: NetOccurrence[]
-		pins: { component: string; pin: string; path: string }[]
+		pins: { component: string; pin: string; path: string; name?: string; unit?: string }[]
 		used: Map<string, Set<string>> // name -> the instances it is written on
 		candidates: NameCandidate[]
 		repeatStub: boolean // on a Repeat entry's wire: the channels' nets in one, not a net
@@ -514,7 +542,7 @@ export function compileProject({ instances, sheets, designatorFormat, padNets, b
 			for (const p of net.pins) {
 				const pin = pinOf.get(p)
 				if (pin?.kind === "pin")
-					draft.pins.push({ component: designatorOf.get(`${inst.id}#${pin.component}`) ?? "", pin: pin.designator, path: pathOfComponent.get(`${inst.id}#${pin.component}`) ?? "" })
+					draft.pins.push({ component: designatorOf.get(`${inst.id}#${pin.component}`) ?? "", pin: pin.designator, path: pathOfComponent.get(`${inst.id}#${pin.component}`) ?? "", name: pin.name, unit: pin.unit })
 			}
 			if (repeatStubKeys.has(key)) draft.repeatStub = true
 			// A sheet entry with nothing wired to it on this sheet does not name the net.
@@ -544,6 +572,36 @@ export function compileProject({ instances, sheets, designatorFormat, padNets, b
 		}
 	}
 
+	for (const [slot, names] of busMemberNames) {
+		const first = busMembers.get(slot)
+		const draft = first ? drafts.get(nets.find(first)) : undefined
+		if (draft) draft.candidates.push(...names)
+	}
+	// KiCad: a sheet's path by its sheet names ("/" for the root, "/Power/" below it).
+	const sheetPath = (id: string): string => {
+		const inst = byId.get(id)
+		return !inst?.parentId ? "/" : `${sheetPath(inst.parentId)}${inst.designator ?? ""}/`
+	}
+	// KiCad's choice: global labels and power, then local labels, hierarchical labels, sheet pins; among
+	// equals the one on the highest sheet, then the first full name. Without any, a pin's: one with a name of its own (not just its number)
+	// first, then the first such name.
+	const KICAD_RANK: Partial<Record<NameCandidate["kind"], number>> = { power: 0, label: 1, port: 2, entry: 3 }
+	const kicadNetName = (candidates: NameCandidate[], pins: CompiledNet["pins"]): string => {
+		const full = (c: NameCandidate) => (c.kind === "power" ? c.name : `${sheetPath(c.instanceId)}${c.name}`)
+		const named = candidates.filter(c => KICAD_RANK[c.kind] !== undefined)
+		if (named.length) {
+			named.sort((a, b) => KICAD_RANK[a.kind]! - KICAD_RANK[b.kind]! || a.depth - b.depth || compareNames(full(a), full(b)))
+			return full(named[0]!)
+		}
+		const pinName = (p: CompiledNet["pins"][number]) => (p.name && p.name !== "~" && p.name !== p.pin ? p.name : "")
+		const netOf = (p: CompiledNet["pins"][number]) => `Net-(${p.component}${p.unit ?? ""}-${pinName(p) || `Pad${p.pin}`})`
+		if (pins.length === 1) {
+			const p = pins[0]!
+			return `unconnected-(${p.component}-${pinName(p) ? `${pinName(p)}-` : ""}Pad${p.pin})`
+		}
+		const best = [...pins].sort((a, b) => Number(!pinName(a)) - Number(!pinName(b)) || compareNames(netOf(a), netOf(b)))[0]
+		return best ? netOf(best) : `Net${result.length}`
+	}
 	const result: CompiledNet[] = []
 	const idOfRoot = new Map<string, number>()
 	for (const [root, d] of drafts) {
@@ -552,7 +610,9 @@ export function compileProject({ instances, sheets, designatorFormat, padNets, b
 		const chosen = chooseNetName(d.candidates, naming, scope, designatorFormat)
 		let netName: string
 		let physicalName: string
-		if (chosen) {
+		if (naming.kicad) {
+			netName = physicalName = kicadNetName(d.candidates, sortedPins)
+		} else if (chosen) {
 			netName = chosen.name
 			// A name given inside a channel takes the channel's suffix; power port names are global.
 			physicalName = chosen.kind === "power" && scope !== "strict" ? chosen.name : formatNetName(chosen.name, chosen.channel, designatorFormat)

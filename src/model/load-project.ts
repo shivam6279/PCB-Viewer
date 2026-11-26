@@ -2,6 +2,7 @@ import type { SheetLink } from "../parse/altium"
 import type { Parser } from "../parse/parser"
 import { basename, dirname, extname, joinPath, normalizePath, PathIndex, stripExt } from "../source/paths"
 import { isInSkippedDir } from "../source/skip"
+import { parseKicadProject } from "../kicad/project"
 import type { ProjectSource } from "../source/types"
 import { buildHierarchy, type HierarchyNode } from "./hierarchy"
 import type { ProjectVariant } from "./variants"
@@ -26,15 +27,17 @@ export interface ProjectSummary {
 	hierarchy: HierarchyNode[]
 }
 
-const DESIGN_EXTS = new Set([".schdoc", ".pcbdoc", ".pcbdwf", ".bomdoc", ".outjob", ".harness", ".schlib", ".pcblib", ".intlib"])
+const DESIGN_EXTS = new Set([".schdoc", ".pcbdoc", ".pcbdwf", ".bomdoc", ".outjob", ".harness", ".schlib", ".pcblib", ".intlib", ".kicad_pcb", ".kicad_sch"])
+// Project files: Altium's and KiCad's.
+export const PROJECT_EXTS = new Set([".prjpcb", ".kicad_pro"])
 
 export function docKind(path: string): DocKind {
 	const ext = extname(path)
-	return ext === ".schdoc" ? "sch" : ext === ".pcbdoc" ? "pcb" : "other"
+	return ext === ".schdoc" || ext === ".kicad_sch" ? "sch" : ext === ".pcbdoc" || ext === ".kicad_pcb" ? "pcb" : "other"
 }
 
 export async function findProjects(source: ProjectSource): Promise<string[]> {
-	return (await source.list()).filter(p => extname(p) === ".prjpcb" && !isInSkippedDir(p)).sort()
+	return (await source.list()).filter(p => PROJECT_EXTS.has(extname(p)) && !isInSkippedDir(p)).sort()
 }
 
 export async function findLooseDocuments(source: ProjectSource): Promise<string[]> {
@@ -51,13 +54,15 @@ export async function loadProject(source: ProjectSource, prjPath: string | null,
 	let baseDir = ""
 	let rawPaths: string[]
 	if (prjPath !== null) {
-		const project = await parser.parseProjectFile(await source.read(prjPath))
+		const bytes = await source.read(prjPath)
+		const kicad = extname(prjPath) === ".kicad_pro"
+		const project = kicad ? parseKicadProject(bytes, prjPath) : await parser.parseProjectFile(bytes)
 		name = stripExt(prjPath)
 		parameters = project.parameters
 		channelDesignatorFormat = project.channelDesignatorFormat
 		variants = project.variants ?? []
 		baseDir = dirname(prjPath)
-		rawPaths = project.documentPaths
+		rawPaths = kicad ? [...project.documentPaths, ...(await kicadSheets(source, index, prjPath, parser))] : project.documentPaths
 	} else rawPaths = await findLooseDocuments(source)
 
 	const documents: DocEntry[] = []
@@ -101,4 +106,33 @@ export async function loadProject(source: ProjectSource, prjPath: string | null,
 
 	const hierarchy = buildHierarchy({ sheets: sheets.map(d => d.path), linksBySheet, resolve })
 	return { name, prjPath, parameters, channelDesignatorFormat, variants, documents, hierarchy }
+}
+
+// A KiCad project's sheets: its root sheet (named as the project) and every sheet below it, by the sheet
+// files its sheet symbols name (relative to the project folder, else to the sheet, else by file name).
+// Project-relative paths, as the project's documents are listed.
+async function kicadSheets(source: ProjectSource, index: PathIndex, prjPath: string, parser: Parser): Promise<string[]> {
+	const dir = dirname(prjPath)
+	const root = index.get(joinPath(dir, `${stripExt(basename(prjPath))}.kicad_sch`) ?? "")
+	if (!root) return []
+	const all = await source.list()
+	const found = [root]
+	for (let k = 0; k < found.length; k++) {
+		let links: { fileName: string }[] = []
+		try {
+			links = await parser.parseSheetLinks(await source.read(found[k]!))
+		} catch {
+			continue // reported when the sheet is opened
+		}
+		for (const link of links) {
+			const file = link.fileName.replaceAll("\\", "/")
+			const hit =
+				index.get(joinPath(dir, file) ?? "") ??
+				index.get(joinPath(dirname(found[k]!), file) ?? "") ??
+				all.find(f => basename(f).toLowerCase() === basename(file).toLowerCase())
+			if (hit && !found.includes(hit)) found.push(hit)
+		}
+	}
+	// The project lists its documents relative to its own folder.
+	return found.map(f => (dir && f.startsWith(`${dir}/`) ? f.slice(dir.length + 1) : f))
 }

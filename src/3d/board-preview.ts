@@ -12,7 +12,7 @@ import { loadProject } from "../model/load-project"
 import { workerParser } from "../parse/worker-parser"
 import type { PcbScene } from "../pcb/scene"
 import { dirname } from "../source/paths"
-import { boardKey } from "./board-key"
+import { boardKey, boardReader } from "./board-key"
 import type { Board3d } from "./board3d"
 import { BoardEngine, FOV } from "./engine"
 import { MM } from "./frame"
@@ -76,7 +76,7 @@ async function render(gh: GitHub, ref: { owner: string; repo: string }, sha: str
 	const data = await buildData(source, project, parser)
 	check()
 	if (!data.pcb) return null
-	const loaded = await load3d(parser, data, boardKey(source, pcb.path), () => source.read(pcb.path), "preview").done
+	const loaded = await load3d(parser, data, boardKey(source, pcb.path), boardReader(source, pcb.path), "preview").done
 	check()
 	if (!loaded) return null
 

@@ -61,7 +61,7 @@ function run(type: ClipperNs.ClipType, subject: Paths64, clip?: Paths64): Paths6
 	return out
 }
 
-function inflate(paths: Paths64, delta: number, miter: boolean): Paths64 {
+export function inflate(paths: Paths64, delta: number, miter: boolean): Paths64 {
 	const o = new ClipperLib.ClipperOffset(4, 0.25 * SCALE)
 	o.AddPaths(paths, miter ? ClipperLib.JoinType.jtMiter : ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon)
 	const out: Paths64 = []
@@ -186,7 +186,7 @@ export function primPaths(p: Prim, out: Paths64) {
 	}
 }
 
-const union = (paths: Paths64) => run(ClipperLib.ClipType.ctUnion, paths)
+export const union = (paths: Paths64) => run(ClipperLib.ClipType.ctUnion, paths)
 
 function difference(subject: Paths64, clip: Paths64): PolyTree64 {
 	const c = new ClipperLib.Clipper()

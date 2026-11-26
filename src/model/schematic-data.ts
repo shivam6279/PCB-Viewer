@@ -18,7 +18,7 @@ export interface Parameter {
 
 export type SheetObject =
 	| { kind: "wire"; i: number; points: Pt[] }
-	| { kind: "pin"; i: number; component: number; designator: string; name: string; hot: Pt }
+	| { kind: "pin"; i: number; component: number; designator: string; name: string; hot: Pt; unit?: string } // unit: the part's unit letter (KiCad, U1A)
 	| { kind: "label"; i: number; name: string; at: Pt }
 	| { kind: "power"; i: number; name: string; at: Pt }
 	| { kind: "port"; i: number; name: string; ends: Pt[]; harness: boolean }

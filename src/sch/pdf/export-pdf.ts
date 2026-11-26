@@ -65,7 +65,7 @@ export async function exportSchematicPdf(
 		}
 	}
 	// A shared page shows the sheet as drawn (no channel), a page per instance shows that instance.
-	const sheets = await Promise.all(groups.map(g => loadSheet(source, project, g[0]!.docPath!, g.length > 1 ? null : channelOf(project.hierarchy, g[0]!.id), parser)))
+	const sheets = await Promise.all(groups.map(g => loadSheet(source, project, g[0]!.docPath!, g.length > 1 ? null : channelOf(project.hierarchy, g[0]!.id), parser, g.length > 1 ? undefined : g[0]!.id)))
 	let embedded: Embedded = new Map()
 	const links = sheetLinks(project.hierarchy, compiled, data.sheets)
 	const linked = new Map<string, Set<number>>() // instance -> records some link starts or ends at

@@ -62,6 +62,11 @@ export interface SheetRenderOptions {
 	// The variant shown (=VariantName) and values only the app knows (=VersionControl_RevNumber).
 	variantName?: string | null
 	parameters?: Record<string, string>
+	// KiCad sheets: where the sheet sits (${SHEETPATH}, page ${#} of ${##}) and the project's drawing sheet.
+	sheetPath?: string
+	sheetNumber?: number
+	sheetCount?: number
+	drawingSheet?: string | null
 }
 
 // The project file supplies the parameters that fill title-block strings like =Title, and net colours.

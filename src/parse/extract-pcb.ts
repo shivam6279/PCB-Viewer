@@ -17,6 +17,7 @@ export interface PcbComponent {
 	description: string
 	libraryItem?: string // as on a schematic component (SheetComponent.libraryItem)
 	kind: number
+	parameters?: { name: string; value: string }[] // the part's own fields, where the board keeps them (KiCad)
 }
 
 export interface PcbLayer {

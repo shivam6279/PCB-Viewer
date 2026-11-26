@@ -6,20 +6,30 @@ import { PaneContext } from "../app/pane"
 import { workerParser } from "../parse/worker-parser"
 import { MemorySource } from "../source/memory-source"
 import { stripExt } from "../source/paths"
-import { boardKey } from "../3d/board-key"
+import { boardKey, boardReader } from "../3d/board-key"
 import type { BoardEngine } from "../3d/engine"
 import type { ProjectSummary } from "../model/load-project"
 import type { ProjectSource } from "../source/types"
 import type { Rgb } from "../3d/board3d"
 import { useEmbed3d } from "./bridge"
 import { partShapes } from "./shapes"
+import type { PasteOptions } from "../3d/paste"
 import type { Loaded3d } from "../3d/prefetch"
 
 // The 3D view of one board, alone, for a host app's frame: embed.html?pcb=<url of a .PcbDoc>.
 //
 // Host -> here (postMessage):
-//   { type: "parts", states: { [designator]: "placed" | "dnp" }, lit: designator[] | null }
+//   { type: "parts", states: { [designator]: "placed" | "dnp" | "box" | "faded" }, lit: designator[] | null, desaturate?, fadedOpacity? }
+//     placed: green; dnp: a faint red ghost; box: a dashed box round the part, corners marked (still clickable);
+//     faded: its model desaturated by `desaturate` (0..1, default 0) and see-through at `fadedOpacity` (0..1, default
+//     0.75; its outer surface only);
+//     hidden: not drawn, not clickable
 //   { type: "side", side: "top" | "bottom" }   { type: "flip" }   { type: "reset" }   { type: "rotate", on }
+//   { type: "projection", value: "orthographic" | "perspective" }: this frame only
+//   { type: "paste", on, mode?: "stencil" | "dispensed", thickness?: mm, parts?: boolean }: solder paste on the pads
+//     (from the board's paste openings; see 3d/paste.ts). mode default stencil, thickness (stencil) 0.12 mm; parts:
+//     whether parts and their solder joints stay in view (default false: the board as it is before placing).
+//     Answered with { type: "paste", deposits } once drawn (deposits: how many paste openings)
 //   { type: "shapes" }: each part's size and outline from above (see shapes.ts), answered with
 //   { type: "shapes", parts: PartShape[] } once the board's models are in
 // Here -> host:
@@ -46,6 +56,40 @@ function whenLoaded(fn: (l: Loaded3d) => void) {
 
 const post = (msg: unknown) => window.parent !== window && window.parent.postMessage(msg, location.origin)
 const engine = () => (document.querySelector(".view3d-canvas") as (HTMLCanvasElement & { __view3d?: BoardEngine }) | null)?.__view3d ?? null
+
+// Solder paste: shown once both the engine and the board are in (built on a worker, once per mode + thickness)
+let pasteRequest = 0
+function showPaste(m: { [k: string]: unknown }) {
+	const request = ++pasteRequest
+	const on = m.on !== false
+	const options: PasteOptions = {
+		mode: m.mode === "dispensed" ? "dispensed" : "stencil",
+		thickness: typeof m.thickness === "number" && m.thickness > 0 && m.thickness < 1 ? m.thickness : 0.12,
+	}
+	const parts = m.parts === true
+	whenLoaded(l => {
+		const wait = setInterval(() => {
+			const eng = engine()
+			if (!eng) return
+			clearInterval(wait)
+			if (request !== pasteRequest) return // a newer request
+			if (!on) {
+				eng.setPaste(null)
+				eng.setBare(false)
+				return
+			}
+			void import("../3d/paste-client")
+				.then(({ pasteFor }) => pasteFor(l.scene, l.board, eng.frame, options))
+				.then(paste => {
+					if (request !== pasteRequest) return
+					eng.setPaste(paste)
+					eng.setBare(!parts)
+					post({ type: "paste", deposits: paste.deposits })
+				})
+				.catch(e => post({ type: "error", message: `Paste: ${e instanceof Error ? e.message : String(e)}` }))
+		}, 100)
+	})
+}
 
 async function openFromUrl(url: string): Promise<void> {
 	const r = await fetch(url)
@@ -75,14 +119,23 @@ export function Embed() {
 			const eng = engine()
 			if (m.type === "parts") {
 				const tints = new Map<string, { color: Rgb; opacity: number }>()
+				const boxed = new Set<string>(), faded = new Set<string>(), hidden = new Set<string>()
 				for (const [ref, state] of Object.entries((m.states ?? {}) as Record<string, string>)) {
 					const t = STATE_TINT[state]
 					if (t) tints.set(ref, t)
+					else if (state === "box") boxed.add(ref)
+					else if (state === "faded") faded.add(ref)
+					else if (state === "hidden") hidden.add(ref)
 				}
-				useEmbed3d.setState({ tints, lit: Array.isArray(m.lit) ? new Set(m.lit as string[]) : null })
+				const ds = typeof m.desaturate === "number" ? Math.min(1, Math.max(0, m.desaturate)) : useEmbed3d.getState().desaturate
+				const fo = typeof m.fadedOpacity === "number" ? Math.min(1, Math.max(0.05, m.fadedOpacity)) : useEmbed3d.getState().fadedOpacity
+				useEmbed3d.setState({ tints, boxed, faded, desaturate: ds, fadedOpacity: fo, hidden, lit: Array.isArray(m.lit) ? new Set(m.lit as string[]) : null })
 			} else if (m.type === "rotate") useEmbed3d.setState({ leftPans: !m.on })
 			else if (m.type === "shapes") whenLoaded(l => post({ type: "shapes", parts: partShapes(l) }))
+			else if (m.type === "paste") showPaste(m)
 			else if (eng && m.type === "side") eng.showSide(m.side === "bottom" ? "bottom" : "top")
+			// Not through the app's setting: that is remembered for every frame of this origin
+			else if (eng && m.type === "projection") eng.setProjection(m.value === "orthographic" ? "orthographic" : "perspective")
 			else if (eng && m.type === "reset") eng.showSide(eng.facing())
 			else if (eng && m.type === "flip") {
 				eng.flip()
@@ -130,13 +183,13 @@ function EmbedView({ source, project, pcbPath }: { source: ProjectSource; projec
 	// As the viewer does: the board's own data starts loading at once, the rest once the project is in
 	useEffect(() => {
 		if (!pcbPath) return
-		void import("../3d/prefetch").then(m => m.startBoard3d(boardKey(source, pcbPath), () => source.read(pcbPath)))
+		void import("../3d/prefetch").then(m => m.startBoard3d(boardKey(source, pcbPath), boardReader(source, pcbPath)))
 	}, [source, pcbPath])
 	useEffect(() => {
 		if (!pcbPath || data.status !== "ready") return
 		void import("../3d/prefetch").then(m =>
 			m
-				.load3d(parser, data.data, boardKey(source, pcbPath), () => source.read(pcbPath))
+				.load3d(parser, data.data, boardKey(source, pcbPath), boardReader(source, pcbPath))
 				.done.then(l => {
 					if (!l) return
 					loaded = l
@@ -151,7 +204,7 @@ function EmbedView({ source, project, pcbPath }: { source: ProjectSource; projec
 		<div className="embed">
 			<PaneContext.Provider value={{ side: "primary", data: null, diff: false, mark: null, links: null }}>
 				<Suspense fallback={<div className="embed-message">Loading board…</div>}>
-					<View3d parser={parser} active board={boardKey(source, pcbPath)} readBoard={() => source.read(pcbPath)} variants={project.variants} name={stripExt(pcbPath)} />
+					<View3d parser={parser} active board={boardKey(source, pcbPath)} readBoard={boardReader(source, pcbPath)} variants={project.variants} name={stripExt(pcbPath)} />
 				</Suspense>
 			</PaneContext.Provider>
 		</div>

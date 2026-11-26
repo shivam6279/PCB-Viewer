@@ -1,7 +1,6 @@
+import { sheetLinks as parseSheetLinks, sheetSvg as renderSheetSvg } from "./sheet"
 import {
 	parseProjectFile,
-	parseSheetLinks,
-	renderSheetSvg,
 	type ProjectFile,
 	type SheetLink,
 	type SheetRenderOptions,

@@ -384,7 +384,7 @@ function Welcome(props: { owner: string; projectCount: number | null; dragging: 
 		<div className="welcome">
 			<button className={`dropzone${props.dragging ? " over" : ""}`} onClick={props.onPick}>
 				<Upload size={28} strokeWidth={1.5} />
-				<span className="dropzone-title">Drop an Altium project folder or .zip here</span>
+				<span className="dropzone-title">Drop an Altium or KiCad project folder or .zip here</span>
 				<span className="dim">or click to choose a folder</span>
 			</button>
 			{props.projectCount !== null && (

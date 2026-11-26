@@ -1,4 +1,5 @@
 import { extname, stripExt } from "../source/paths"
+import { PROJECT_EXTS } from "../model/load-project"
 import { isInSkippedDir } from "../source/skip"
 import { GitHubError } from "./client"
 import { REPOS } from "./config"
@@ -17,7 +18,7 @@ export interface Discovery {
 	failed: { repo: string; message: string }[]
 }
 
-// Every .PrjPcb on the default branch of the configured repos. A repo is only looked into again once
+// Every project file (.PrjPcb, .kicad_pro) on the default branch of the configured repos. A repo is only looked into again once
 // it has been pushed to: its projects are remembered with its push time, so a visit costs one request
 // per repo (its facts), plus one for its file list after a push. fresh (a refresh): GitHub is asked
 // again, past what this visit and the site's published index already know.
@@ -41,12 +42,12 @@ export async function discoverProjects(gh: GitHub, owner: string, onRepo?: (d: D
 }
 
 async function projectsIn(gh: GitHub, r: Repo, fresh: boolean): Promise<GhProject[]> {
-	const key = `projects:${r.owner}/${r.repo}`
+	const key = `projects2:${r.owner}/${r.repo}`
 	const known = await gh.cache.getJson<{ pushedAt: string; branch: string; paths: string[] }>(key)
 	let paths: string[]
 	if (known && known.pushedAt === r.pushedAt && known.branch === r.defaultBranch) paths = known.paths
 	else {
-		paths = (await gh.treeAtBranch(r, r.defaultBranch, fresh)).filter(p => extname(p) === ".prjpcb" && !isInSkippedDir(p))
+		paths = (await gh.treeAtBranch(r, r.defaultBranch, fresh)).filter(p => PROJECT_EXTS.has(extname(p)) && !isInSkippedDir(p))
 		await gh.cache.putJson(key, { pushedAt: r.pushedAt, branch: r.defaultBranch, paths })
 	}
 	return paths.map(prjPath => ({ owner: r.owner, repo: r.repo, branch: r.defaultBranch, prjPath, name: stripExt(prjPath) }))

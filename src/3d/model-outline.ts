@@ -34,6 +34,13 @@ export function modelOutline(b: Board3dBody, mesh: StepMesh): number[] | null {
 	const [sy, cy] = [Math.sin(b.ry * DEG), Math.cos(b.ry * DEG)]
 	const [sz, cz] = [Math.sin(b.rz * DEG), Math.cos(b.rz * DEG)]
 	const out: number[] = []
+	if (b.place) {
+		const m = b.place
+		for (const x of [e[0]!, e[3]!])
+			for (const y of [e[1]!, e[4]!])
+				for (const z of [e[2]!, e[5]!]) out.push((m[0]! * x + m[4]! * y + m[8]! * z + m[12]!) / MM, (m[1]! * x + m[5]! * y + m[9]! * z + m[13]!) / MM)
+		return out
+	}
 	for (const x of [e[0]!, e[3]!])
 		for (const y of [e[1]!, e[4]!])
 			for (const z of [e[2]!, e[5]!]) {

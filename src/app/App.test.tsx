@@ -10,7 +10,7 @@ afterEach(cleanup)
 test("starts on the start page", () => {
 	useAppStore.setState({ screen: { kind: "start", error: null } })
 	render(<App />)
-	expect(screen.getByText(/Drop an Altium project folder or \.zip here/)).toBeTruthy()
+	expect(screen.getByText(/Drop an Altium or KiCad project folder or \.zip here/)).toBeTruthy()
 	expect(screen.getByRole("button", { name: "Open .zip…" })).toBeTruthy()
 })
 

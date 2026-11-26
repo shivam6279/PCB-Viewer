@@ -3,11 +3,13 @@
 // parse worker; the result is plain, structured-clone-able data.
 import { compileProject, netNamingOf, netScopeOf, type CompiledProject, type CompileInstance } from "../model/compile"
 import type { SheetData } from "../model/schematic-data"
-import { decodeText, parseAdditionalRecords, parseNetColors, parseSchDoc } from "./altium"
-import type { AltiumBinaryPcbDoc } from "altiumts"
-import { extractPcb, parsePcb, type PcbData } from "./extract-pcb"
-import { extractSheet } from "./extract-sheet"
-import { buildPcbScene, type PcbScene } from "../pcb/scene"
+import { decodeText, parseNetColors } from "./altium"
+import { sheetData } from "./sheet"
+import { busAliases, isKicadSch, kicadSheetData, parseKicadSch, sheetModel } from "../kicad/schematic"
+import type { SNode } from "../kicad/sexpr"
+import type { PcbData } from "./extract-pcb"
+import type { PcbScene } from "../pcb/scene"
+import { openBoard, type OpenBoard } from "./board"
 import { netSummaries } from "../pcb/nets"
 import { boardParts, buildBom, parseBomDoc, schematicParts, type Bom } from "../bom/bom"
 
@@ -34,41 +36,59 @@ export interface ProjectData {
 }
 
 // The last compiled project's board, kept parsed for the PCB view's scene.
-let board: AltiumBinaryPcbDoc | null = null
-let scene: PcbScene | null = null
+let board: OpenBoard | null = null
 
 export function buildProjectData(input: ProjectDataInput): ProjectData {
 	const errors: string[] = []
 	const sheets = new Map<string, SheetData>()
+	// KiCad sheets carry each part's reference in every sheet instance.
+	const instanceDesignators = new Map<string, string>()
+	// KiCad bus aliases hold project-wide: gathered from every sheet first.
+	const kicadRoots = new Map<string, SNode>()
+	const aliases = new Map<string, string[]>()
+	for (const [path, bytes] of input.sheets) {
+		if (!isKicadSch(bytes)) continue
+		try {
+			const root = parseKicadSch(bytes)
+			kicadRoots.set(path, root)
+			for (const [name, members] of busAliases(root)) aliases.set(name, members)
+		} catch {
+			// reported below
+		}
+	}
 	for (const [path, bytes] of input.sheets) {
 		try {
-			sheets.set(path, extractSheet(parseSchDoc(bytes), parseAdditionalRecords(bytes)))
+			const root = kicadRoots.get(path)
+			const data = root ? kicadSheetData(sheetModel(root), aliases) : sheetData(bytes)
+			for (const [k, v] of data.instanceDesignators ?? []) instanceDesignators.set(k, v)
+			sheets.set(path, data)
 		} catch (e) {
 			errors.push(`${path}: ${e instanceof Error ? e.message : String(e)}`)
 		}
 	}
 	let pcb: PcbData | null = null
 	board = null
-	scene = null
 	if (input.pcb) {
 		try {
-			board = parsePcb(input.pcb)
-			pcb = extractPcb(board)
+			board = openBoard(input.pcb)
+			pcb = board.data()
 			// Net lengths and layers need the board as shapes (pours, via spans): build the scene now.
-			scene = buildPcbScene(board)
+			const scene = board.scene()
 			pcb = { ...pcb, nets: netSummaries(scene), layers: scene.layers.filter(l => l.group === "copper").map(l => ({ key: l.key, name: l.name, color: l.color })) }
 		} catch (e) {
 			errors.push(`PCB: ${e instanceof Error ? e.message : String(e)}`)
 		}
 	}
+	const kicad = instanceDesignators.size > 0 || board?.format === "kicad" || input.sheets.some(([path]) => /\.kicad_sch$/i.test(path))
 	const compiled = compileProject({
-		netScope: input.project ? netScopeOf(decodeText(input.project)) : "automatic",
-		naming: input.project ? netNamingOf(decodeText(input.project)) : undefined,
+		// KiCad is hierarchical throughout: local labels stay on their sheet, globals and power join everywhere.
+		netScope: kicad ? "hierarchical" : input.project ? netScopeOf(decodeText(input.project)) : "automatic",
+		naming: kicad ? { kicad: true } : input.project ? netNamingOf(decodeText(input.project)) : undefined,
 		instances: input.instances.filter(i => sheets.has(i.docPath)),
 		sheets,
 		designatorFormat: input.designatorFormat,
 		padNets: pcb ? new Map(pcb.padNets) : undefined,
-		boardDesignators: pcb ? new Map(pcb.components.filter(c => c.sourceUniqueId && c.designator).map(c => [c.sourceUniqueId, c.designator])) : undefined,
+		boardDesignators: pcb || instanceDesignators.size ? new Map([...instanceDesignators, ...(pcb?.components.filter(c => c.sourceUniqueId && c.designator).map(c => [c.sourceUniqueId, c.designator] as [string, string]) ?? [])]) : undefined,
 	})
 	return { compiled, sheets: Object.fromEntries(sheets), pcb, errors, wireColors: wireColors(input, compiled, sheets), netColors: boardNetColors(input, compiled), bom: bomOf(input, compiled, pcb, errors) }
 }
@@ -90,9 +110,7 @@ function bomOf(input: ProjectDataInput, compiled: CompiledProject, pcb: PcbData 
 
 // The board as drawable shapes, built on first request (the PCB view) and kept.
 export function getPcbScene(): PcbScene | null {
-	if (!board) return null
-	scene ??= buildPcbScene(board)
-	return scene
+	return board ? board.scene() : null
 }
 
 // A colour set on one name of a net applies to the whole net, whichever name the board uses for it.

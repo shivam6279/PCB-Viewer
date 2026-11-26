@@ -22,6 +22,7 @@
     "comlink": "^4.4.2",
     "earcut": "^3.2.4",
     "fflate": "^0.8.3",
+    "fzstd": "^0.1.1",
     "idb-keyval": "^6.3.0",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.49.0",

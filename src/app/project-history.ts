@@ -13,6 +13,8 @@ export async function historyFolders(gh: GitHub, ref: RepoRef, sha: string, prjP
 	if (hit) return hit
 	let folders = [dirname(prjPath)]
 	try {
+		// A KiCad project keeps its sheets in its own folder (and below it).
+		if (/\.kicad_pro$/i.test(prjPath)) return folders
 		const prj = await new GitCommitSource(gh, ref, sha, dirname(prjPath)).read(prjPath)
 		folders = projectFolders(prjPath, (await workerParser().parseProjectFile(prj)).documentPaths)
 	} catch {

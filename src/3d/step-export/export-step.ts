@@ -257,6 +257,16 @@ export function estimateStep(scene: PcbScene, board: Board3d, models: Map<string
 
 // Where a body's model goes (Board3dBody's placement rule), as an axis in the export's frame.
 function placement(b: Board3dBody, mm: (x: number, y: number) => [number, number], thickness: number): { origin: Vec3; z: Vec3; x: Vec3 } {
+	if (b.place) {
+		const m = b.place
+		const axis = (k: number): Vec3 => {
+			const v: Vec3 = [m[k]!, m[k + 1]!, m[k + 2]!]
+			const l = Math.hypot(...v) || 1
+			return [v[0] / l, v[1] / l, v[2] / l]
+		}
+		const [x, y] = mm(m[12]! / MM, m[13]! / MM)
+		return { origin: [x, y, thickness + m[14]!], z: axis(8), x: axis(0) }
+	}
 	const rot = (v: Vec3): Vec3 => {
 		let [x, y, z] = v
 		;[y, z] = [y * Math.cos(b.rx * DEG) - z * Math.sin(b.rx * DEG), y * Math.sin(b.rx * DEG) + z * Math.cos(b.rx * DEG)]

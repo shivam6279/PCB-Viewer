@@ -13,7 +13,7 @@ export async function buildData(source: ProjectSource, project: ProjectSummary, 
 	const [sheets, pcb, projectFile, bomBytes] = await Promise.all([
 		Promise.all(sheetDocs.map(async d => [d.path, await source.read(d.path)] as [string, Uint8Array])),
 		pcbDoc ? source.read(pcbDoc.path) : null,
-		project.prjPath ? source.read(project.prjPath) : null,
+		project.prjPath && /\.prjpcb$/i.test(project.prjPath) ? source.read(project.prjPath) : null,
 		bomDoc ? source.read(bomDoc.path).catch(() => null) : null,
 	])
 	return parser.buildProjectData({

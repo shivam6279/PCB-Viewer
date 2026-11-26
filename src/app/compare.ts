@@ -28,7 +28,7 @@ export async function syncCompare(primary: GitCommitSource, project: ProjectSumm
 		const files = await source.list()
 		const prjPath = project.prjPath ?? ""
 		const prj =
-			new PathIndex(files).get(prjPath) ?? files.find(p => dirname(p).toLowerCase() === dirname(prjPath).toLowerCase() && extname(p) === ".prjpcb")
+			new PathIndex(files).get(prjPath) ?? files.find(p => dirname(p).toLowerCase() === dirname(prjPath).toLowerCase() && extname(p) === extname(prjPath))
 		if (!prj) throw new Error(`The project isn't in commit ${vs.slice(0, 7)}`)
 		const other = await loadProject(source, prj, parser)
 		if (!live()) return

@@ -4,7 +4,7 @@ import type { ViewTab } from "../app/store"
 import type { DeltaSide } from "../app/use-deltas"
 import { flattenHierarchy } from "../model/hierarchy"
 import { PcbView } from "../pcb/PcbView"
-import { boardKey } from "../3d/board-key"
+import { boardKey, boardReader } from "../3d/board-key"
 import { SchematicView } from "../sch/SchematicView"
 import { loadView3d } from "./ViewArea"
 import { BomView } from "../bom/BomView"
@@ -74,7 +74,7 @@ export function DiffArea({ tab, activeSheetId, activePcbPath, a, b, mark, links 
 	const board = (s: DiffSide, path: string | undefined) =>
 		path ? (
 			<Suspense fallback={<div className="view-message">Loading board…</div>}>
-				<View3d parser={s.parser} active board={boardKey(s.source, path)} readBoard={() => s.source.read(path)} variants={s.project.variants} />
+				<View3d parser={s.parser} active board={boardKey(s.source, path)} readBoard={boardReader(s.source, path)} variants={s.project.variants} />
 			</Suspense>
 		) : (
 			missing("No board in this commit")

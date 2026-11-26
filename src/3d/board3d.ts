@@ -43,6 +43,9 @@ export interface Board3dBody {
 	ry: number
 	rz: number
 	dz: number
+	// A placement given whole instead (KiCad boards): column-major 4x4, model mm -> x, y in board mm
+	// (board mils x 0.0254, not centred) and z in mm from the board's top surface. Overrides the above.
+	place?: number[]
 }
 
 export interface Board3dModel {

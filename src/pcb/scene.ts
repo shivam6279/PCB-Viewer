@@ -45,6 +45,8 @@ export interface PcbObject {
 	// Pads and vias: the solder mask opening around the copper (mils beyond its edge), per side; null =
 	// tented (covered by mask). Used by the 3D view.
 	mask?: { top: number | null; bottom: number | null }
+	// SMD pads: the paste opening (mils beyond the copper edge, negative = smaller) on the pad's side; null = no paste.
+	paste?: { top: number | null; bottom: number | null }
 	width?: number // track / arc width, mils
 	length?: number // track / arc length, mils
 }
@@ -143,6 +145,7 @@ export function buildPcbScene(doc: AltiumBinaryPcbDoc): PcbScene {
 		}
 	}
 	const maskRules = solderMaskRules(d.rules as any[])
+	const pasteRule = pasteMaskRule(d.rules as any[])
 	const layerFor = (r: any) => (r.get?.("KEEPOUT") === "TRUE" ? "KEEPOUT" : (r.get?.("LAYER") ?? "UNKNOWN"))
 
 	for (const t of d.tracks as any[]) {
@@ -255,6 +258,7 @@ export function buildPcbScene(doc: AltiumBinaryPcbDoc): PcbScene {
 		add({
 			kind: "pad",
 			mask: maskOpening(p, maskRules.pad, layer),
+			paste: pasteOpening(p, pasteRule, layer, hole),
 			span: layer === "MULTILAYER" ? ["TOP", "BOTTOM"] : undefined,
 			layer,
 			net: netOf(p),
@@ -291,6 +295,28 @@ function solderMaskRules(rules: any[]) {
 		}
 	}
 	return found
+}
+
+// The board's paste mask expansion rule for pads (scope All or IsPad; the highest priority wins). Altium's default: 0.
+function pasteMaskRule(rules: any[]): number {
+	let found = 0, best = Infinity
+	for (const r of rules ?? []) {
+		if (r.get?.("RULEKIND") !== "PasteMaskExpansion" || r.get?.("ENABLED") === "FALSE") continue
+		const scope = (r.get("SCOPE1EXPRESSION") ?? "All").trim()
+		const priority = Number(r.get("PRIORITY")) || 1
+		if ((scope === "All" || scope === "IsPad") && priority < best) (found = mils(r.get("EXPANSION"))), (best = priority)
+	}
+	return found
+}
+
+// An SMD pad's paste opening on its side (through-hole pads get none). A manual expansion that eats the whole
+// pad (Altium's way to turn paste off: -2 mm, -99999 mil) is none.
+function pasteOpening(r: any, rule: number, layer: string, hole: number): PcbObject["paste"] {
+	if (hole > 0 || (layer !== "TOP" && layer !== "BOTTOM")) return undefined
+	const expansion = r.get("PASTEMASKEXPANSIONMODE") === "Manual" ? mils(r.get("PASTEMASKEXPANSION_MANUAL")) : rule
+	const size = Math.min(mils(r.get("XSIZE")), mils(r.get("YSIZE")))
+	const e = 2 * expansion + size > 0.5 ? expansion : null
+	return { top: layer === "TOP" ? e : null, bottom: layer === "BOTTOM" ? e : null }
 }
 
 function maskOpening(r: any, rule: { expansion: number; tented: boolean }, layer = "MULTILAYER"): PcbObject["mask"] {
@@ -383,7 +409,7 @@ function padPrim(shape: string, x: number, y: number, w: number, h: number, rot:
 	return { t: "seg", x1: x - ux * long, y1: y - uy * long, x2: x + ux * long, y2: y + uy * long, w: Math.min(w, h) }
 }
 
-function rectPoly(cx: number, cy: number, w: number, h: number, rot: number, radius: number): Prim {
+export function rectPoly(cx: number, cy: number, w: number, h: number, rot: number, radius: number): Prim {
 	const pts: [number, number][] = []
 	const r = Math.min(radius, w / 2, h / 2)
 	if (r <= 0.01) pts.push([-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2])

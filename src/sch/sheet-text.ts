@@ -3,6 +3,7 @@
 import type { CompiledProject } from "../model/compile"
 import { renderAltiumNegatedText } from "./render/render-altium-negated-text"
 import { escapeXml } from "./render/svg-utils"
+import { restroke } from "../kicad/stroke-font"
 import { WILDCARD, wildcard } from "./pdf/channel-note"
 
 // Physical designators: one drawing serves every channel of a sheet, and its designators are the
@@ -12,7 +13,11 @@ export function writeDesignators(content: Element, compiled: CompiledProject, in
 	for (const g of content.querySelectorAll<SVGGElement>('g[data-k="34"][data-o]')) {
 		const designator = designators.get(g.getAttribute("data-o")!)
 		const text = g.querySelector("text")
-		if (designator && text) text.textContent = designator
+		// A unit's letter (U1A) stays after the part's designator.
+		if (designator && text) {
+			text.textContent = designator + (g.dataset.suffix ?? "")
+			void restroke(text) // a KiCad sheet's text is drawn in strokes beside it
+		}
 	}
 }
 
@@ -56,6 +61,7 @@ export function writeWildcardNames(content: Element, names: { designators: Map<n
 		const o = Number(g.getAttribute("data-o"))
 		const text = g.querySelector("text")
 		if (text && write(text, names.designators.get(o), escapeXml)) written.designators.push(o)
+		if (text) void restroke(text)
 	}
 	for (const g of content.querySelectorAll<SVGGElement>('g[data-k="25"], g[data-k="17"]')) {
 		const i = Number(g.getAttribute("data-i"))
@@ -68,6 +74,8 @@ export function writeWildcardNames(content: Element, names: { designators: Map<n
 // Net labels and power ports name the net by its physical name (the one written on this sheet, if
 // different, is the view's hover tooltip).
 export function writeNetNames(content: Element, compiled: CompiledProject, instanceId: string) {
+	// A KiCad sheet's labels read as written: KiCad shows what the sheet says.
+	if (content.closest("svg")?.getAttribute("data-renderer") === "kicad") return
 	const netAt = compiled.netAt[instanceId] ?? {}
 	for (const g of content.querySelectorAll<SVGGElement>('g[data-k="25"], g[data-k="17"]')) {
 		const text = g.querySelector("text")
@@ -77,7 +85,10 @@ export function writeNetNames(content: Element, compiled: CompiledProject, insta
 			g.dataset.drawn = text.innerHTML
 			g.dataset.name = text.textContent ?? ""
 		}
-		const renamed = net && g.dataset.name!.toUpperCase() !== net.physicalName.replaceAll("\\", "").toUpperCase()
+		// A name under its sheet's path (KiCad's "/Power/EN" for a label EN) is the label's own name.
+		const physical = net?.physicalName.replaceAll("\\", "").toUpperCase() ?? ""
+		const own = g.dataset.name!.toUpperCase()
+		const renamed = net && own !== physical && !physical.endsWith(`/${own}`)
 		text.innerHTML = renamed ? renderAltiumNegatedText(net.physicalName) : g.dataset.drawn
 	}
 }

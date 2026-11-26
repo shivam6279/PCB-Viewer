@@ -4,7 +4,7 @@ import { TopBar } from "../shell/TopBar"
 import { ProjectTree } from "../shell/ProjectTree"
 import { DocBar, TAB_ORDER, tabEnabled } from "../shell/DocBar"
 import { loadView3d, ViewArea } from "../shell/ViewArea"
-import { boardKey } from "../3d/board-key"
+import { boardKey, boardReader } from "../3d/board-key"
 import { Inspector } from "../shell/Inspector"
 import { workerParser } from "../parse/worker-parser"
 import { loadProjectData } from "./load-project-data"
@@ -115,13 +115,13 @@ export function Viewer() {
 	useEffect(() => {
 		if (!source || !boardPath || !project?.documents.some(d => d.path === boardPath && d.exists)) return
 		void loadView3d()
-		void import("../3d/prefetch").then(m => m.startBoard3d(boardKey(source, boardPath), () => source.read(boardPath)))
+		void import("../3d/prefetch").then(m => m.startBoard3d(boardKey(source, boardPath), boardReader(source, boardPath)))
 	}, [source, boardPath, project])
 	useEffect(() => {
 		if (!primaryData?.pcb || !source || !boardPath) return
 		void import("../3d/prefetch").then(m =>
 			m
-				.load3d(parser, primaryData, boardKey(source, boardPath), () => source.read(boardPath))
+				.load3d(parser, primaryData, boardKey(source, boardPath), boardReader(source, boardPath))
 				.done.then(r => r && useAppStore.getState().setView3dPrepared(true))
 				.catch(() => {}),
 		)
