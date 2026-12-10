@@ -13,6 +13,7 @@ import type { ProjectSource } from "../source/types"
 import type { Rgb } from "../3d/board3d"
 import { useEmbed3d } from "./bridge"
 import { partShapes } from "./shapes"
+import { pasteOpeningsOut } from "./paste-openings"
 import type { PasteOptions } from "../3d/paste"
 import type { Loaded3d } from "../3d/prefetch"
 
@@ -32,6 +33,8 @@ import type { Loaded3d } from "../3d/prefetch"
 //     Answered with { type: "paste", deposits } once drawn (deposits: how many paste openings)
 //   { type: "shapes" }: each part's size and outline from above (see shapes.ts), answered with
 //   { type: "shapes", parts: PartShape[] } once the board's models are in
+//   { type: "pasteOpenings" }: the board's paste openings (see paste-openings.ts), answered with
+//   { type: "pasteOpenings", openings: PasteOpeningOut[] } once the board is in
 // Here -> host:
 //   { type: "ready" }   { type: "pick", ref: designator | null }   { type: "side", side }   { type: "error", message }
 // Parts are named by their board designator (R38_ESC_2). Same origin only.
@@ -132,6 +135,7 @@ export function Embed() {
 				useEmbed3d.setState({ tints, boxed, faded, desaturate: ds, fadedOpacity: fo, hidden, lit: Array.isArray(m.lit) ? new Set(m.lit as string[]) : null })
 			} else if (m.type === "rotate") useEmbed3d.setState({ leftPans: !m.on })
 			else if (m.type === "shapes") whenLoaded(l => post({ type: "shapes", parts: partShapes(l) }))
+			else if (m.type === "pasteOpenings") whenLoaded(l => post({ type: "pasteOpenings", openings: pasteOpeningsOut(l.scene) }))
 			else if (m.type === "paste") showPaste(m)
 			else if (eng && m.type === "side") eng.showSide(m.side === "bottom" ? "bottom" : "top")
 			// Not through the app's setting: that is remembered for every frame of this origin
