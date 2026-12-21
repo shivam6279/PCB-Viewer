@@ -134,6 +134,18 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   when a project opens. View side: `board-layers.ts`, `materials.ts` (the selection dimmer),
   `components.ts`, `engine.ts` (camera, lights, mouse, picking), `orbit.ts` (pivot maths), `View3d.tsx`,
   `ObjectsPanel.tsx`.
+- STEP export (`src/3d/step-export/`, `exportStep` in the 3D worker): doc-bar Export STEP opens
+  `StepExportPanel.tsx` docked on the right of the 3D view (settings in `store.stepDraft`, null = closed).
+  While open the view shows the export itself: `exportPreview` (the same `outerLayers` and heights as the
+  file, built on a second board worker so it never waits behind the size estimate; ~1-2 s on Cubli,
+  cached per setting) in place of the board's layers (`engine.setExportPreview`), and the parts the file
+  writes — ALL bodies, variant not-fitted and hand-hidden ones too, as the export does. "Leave out small
+  parts": surface-mount parts whose model's largest side is under the size (`small-parts.ts`, worked
+  out on the page from the converted meshes, passed to the export as component indexes).
+  Copper as solid layers or painted pads, the mask as solid layers or board colour (`stepStyle`: board colour
+  never under solid copper; painted pads take it): one board solid whose top/bottom faces are split into
+  coloured faces (`StepWriter.splitPrism`, rings from `paintTree`, kept 1 mil off the edge and holes; every
+  edge shared by exactly two faces, checked on every corpus board).
 - Views stay mounted once opened and are switched by OPACITY on their own compositor layers (`.view-pane`),
   never display:none: a display:none pane came back at 0x0 and resized + redrew its whole canvas/SVG at
   device resolution on every switch. PCB and 3D are built ahead, hidden, in idle time; hidden views defer

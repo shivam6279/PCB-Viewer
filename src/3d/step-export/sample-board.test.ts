@@ -47,7 +47,7 @@ test("with only the exposed copper, a pad's opening is the pad itself: no track 
 	expect(area(all[0]!)).toBeGreaterThan(pad + 100)
 })
 
-test("the preview board exports every layer and both parts, each layer under its colour's name", () => {
+test("the test board exports every layer and both parts, each layer under its colour's name", () => {
 	const models = new Map<string, Uint8Array | null>()
 	for (const m of Object.values(SAMPLE_MODELS)) models.set(m.key, new Uint8Array(readFileSync(fileURLToPath(m.url))))
 	const { bytes, parts, missing } = exportStep(scene, board, models, "Preview", { ...DEFAULT_STEP_OPTIONS, onePart: false, copperUnderMask: true })
@@ -109,4 +109,4 @@ test("as one part: one product, no assembly, every model's bodies copied in plac
 	}
 	const asm = extent(exportStep(scene, board, models, "Preview", { ...DEFAULT_STEP_OPTIONS, onePart: false }).bytes)
 	expect(extent(one.bytes)).toEqual(asm)
-})
+}, 30_000) // reading both files back: ~7 s

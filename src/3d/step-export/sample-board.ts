@@ -1,5 +1,5 @@
-// The export dialog's preview board: a small patch of board, made up, in the same form a real board
-// is read into (a scene and its 3D data), so the preview is the exporter's own output. It has
+// The exporter's test board: a small patch of board, made up, in the same form a real board is read
+// into (a scene and its 3D data), so the tests check the exporter's own output. It has
 // something for every setting: an 0603 resistor on its pads, a 2-pin header in plated holes, an empty
 // plated mounting hole, an untented and a tented via, tracks across the board, a ground pour, and
 // silkscreen. The part models are in sample/ (see sample/NOTICE.md). Coordinates are mils, y up.
@@ -14,7 +14,7 @@ export const SAMPLE_MODELS = {
 	header: { key: "sample-header", name: "PinHeader_1x02_P2.54mm_Vertical.step", url: new URL("./sample/PinHeader_1x02_P2.54mm_Vertical.step", import.meta.url).href },
 }
 
-// The preview board's colours (its mask is drawn see-through in the preview: see renderStepPreview).
+// The test board's colours.
 export const SAMPLE_COLORS: Board3d["colors"] = {
 	background: [0.8, 0.8, 0.8],
 	core: [0.78, 0.69, 0.47],

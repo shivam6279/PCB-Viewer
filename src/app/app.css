@@ -261,6 +261,14 @@ button { font: inherit; color: inherit; }
 .view3d-loading-count { color: var(--text-dim); }
 .view3d-spinner { width: 36px; height: 36px; border-radius: 50%; border: 3px solid rgba(106, 167, 230, 0.25); border-top-color: #6aa7e6; animation: view3d-spin 0.9s linear infinite; }
 @keyframes view3d-spin { to { transform: rotate(360deg); } }
+/* The STEP export panel's settings still building: the board greyed and a wheel over it, both only after a
+   moment (a setting already built switches at once, without a flash), gone at once when done. */
+.view3d-canvas { transition: filter 0.12s ease; }
+.view3d[data-export-preview="updating"] .view3d-canvas { filter: grayscale(0.85) brightness(0.92); transition: filter 0.3s ease 0.15s; }
+.view3d-export-busy { position: absolute; z-index: 2; inset: 0 268px 0 0; display: grid; place-items: center; pointer-events: none; animation: export-busy-in 0.2s ease 0.15s both; }
+.view-area:has(~ .inspector) .view3d-export-busy { right: 568px; }
+.view3d-export-busy .view3d-spinner { width: 44px; height: 44px; border-width: 4px; border-color: rgba(255, 255, 255, 0.25); border-top-color: #6aa7e6; background: rgba(30, 30, 30, 0.7); box-shadow: 0 0 0 14px rgba(30, 30, 30, 0.7), 0 4px 18px 14px rgba(0, 0, 0, 0.25); }
+@keyframes export-busy-in { from { opacity: 0; } }
 .objects-3d { width: 239px; }
 .objects-3d .kind-icon { flex: none; }
 .objects-3d-side { border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 6px; }
@@ -578,11 +586,29 @@ button.commit-row:hover { background: var(--bg-raised); }
 /* STEP export settings (in the layer stack dialog's frame) */
 .stackup-dialog.step-dialog { width: min(680px, 100%); grid-template-rows: auto auto auto; }
 .step-dialog .stackup-head .grow { flex: 1; }
-.step-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; padding: 14px 18px; align-items: start; }
-.step-preview-frame { background: #cccccc; border-radius: 4px; overflow: hidden; align-self: stretch; min-height: 240px; position: relative; }
-.step-preview { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; transition: opacity 0.15s ease; }
-.step-preview-frame[aria-busy="true"] .step-preview { opacity: 0.55; }
-.step-options { display: grid; gap: 2px; min-width: 210px; }
+.step-options { display: grid; gap: 2px; min-width: 210px; align-content: start; }
+/* The STEP export panel: docked on the right of the 3D view (left of the inspector), the view cube beside it. */
+.pcb-layers.step-panel { left: auto; right: 0; width: 268px; border-right: 0; border-left: 1px solid var(--border); }
+.view-area:has(~ .inspector) .step-panel { right: 300px; }
+.view3d:has(.step-panel) .view-cube { right: 276px; }
+.view-area:has(~ .inspector) .view3d:has(.step-panel) .view-cube { right: 576px; }
+.step-panel-title { padding: 4px 0; font-weight: 600; }
+.step-panel .step-options { padding: 4px 14px 12px; }
+.step-option.step-small { display: grid; gap: 4px; padding-top: 0; padding-right: 2px; cursor: default; }
+.step-option.step-small[aria-disabled="true"] { opacity: 0.45; }
+.step-small-head { display: flex; justify-content: space-between; color: var(--text-dim); }
+.step-small-value { color: var(--text); font-variant-numeric: tabular-nums; }
+.step-small input { width: 100%; margin: 0; accent-color: var(--accent); }
+.step-option.step-style { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 0; cursor: default; color: var(--text-dim); }
+.step-style label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.step-style label:has(input:checked) { color: var(--text); }
+.step-style label[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.step-style input { margin: 0; accent-color: var(--accent); }
+.step-small-count { color: var(--text-dim); font-size: var(--font-size-small); }
+.step-panel-foot { display: grid; gap: 6px; padding: 10px 14px 12px; border-top: 1px solid var(--border); }
+.step-preview-state { color: var(--text-dim); font-size: var(--font-size-small); }
+.step-preview-state[data-updating="true"] { color: var(--accent); }
+.step-panel .step-actions { padding: 4px 0 0; border-top: 0; }
 .step-option { display: flex; align-items: center; gap: 10px; padding: 5px 0; cursor: pointer; }
 .step-option input { margin: 0; accent-color: var(--accent); }
 .step-option.indent { padding-left: 24px; }
@@ -603,7 +629,6 @@ button.commit-row:hover { background: var(--bg-raised); }
 .sch-pdf-choice .step-option input { margin-top: 3px; }
 .sch-pdf-choice .step-option-label { font-weight: normal; }
 .step-size { flex: 1; color: var(--text-dim); }
-@media (max-width: 600px) { .step-body { grid-template-columns: 1fr; } }
 
 /* PCB layer stack dialog */
 .stackup-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, 0.45); }

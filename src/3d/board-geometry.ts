@@ -17,7 +17,7 @@ export const SCALE = 100 // clipper units per mil
 const SILK_LIFT = 0.006 // mm above the mask
 const TILE_HOLES = 48 // holes per triangulation tile (see capTiled)
 
-export type GeoRole = "copper" | "dielectric" | "mask" | "silk" | "barrel"
+export type GeoRole = "copper" | "dielectric" | "mask" | "silk" | "barrel" | "paint" // paint: colour on the board's face (the export's painted pads and board colour)
 
 export interface GeoMesh {
 	role: GeoRole
@@ -781,11 +781,180 @@ export function outerLayers(
 		}
 		const last = ctx.copper.length - 1
 		return {
-			copper: { top: last >= 0 ? copperOf(0, "top") : [], bottom: last > 0 ? copperOf(last, "bottom") : [] },
+			// (No copper asked for: none built.)
+			copper: { top: withCopper && last >= 0 ? copperOf(0, "top") : [], bottom: withCopper && last > 0 ? copperOf(last, "bottom") : [] },
 			mask: { top: maskOf("top"), bottom: maskOf("bottom") },
 			silk: { top: silkOf("TOPOVERLAY"), bottom: silkOf("BOTTOMOVERLAY") },
 			barrels,
 		}
+	})
+}
+
+// --- the export, as the 3D view shows it ------------------------------------------------------------
+
+// Solids of the export (see exportPreview), as meshes in the view's world (centred on the board's
+// bounds; z given in world mm, top above bottom).
+
+// Regions (outerLayers') as one slab: both faces and every edge.
+export function regionSlab(scene: PcbScene, board: Board3d, regions: LayerRegion[], top: number, bottom: number, role: GeoRole, layer: string): GeoMesh | null {
+	if (!regions.length || top <= bottom) return null
+	const ctx = context(scene, board)
+	const paths = ([] as Paths64)
+	for (const r of regions) for (const ring of [r.outer, ...r.holes]) paths.push(ringPath(ring))
+	const tree = treeOf(paths)
+	const m = new MeshBuilder(ctx.cx, ctx.cy)
+	m.cap(tree, top, true)
+	m.cap(tree, bottom, false)
+	m.walls(tree, top, bottom)
+	return m.empty ? null : m.mesh(role, layer, "")
+}
+
+// The board solid: its outline drilled with every hole (vias only when asked), plated ones wider by
+// the plating (grow, mils). Round holes are true cylinders in the file, whatever its curve quality:
+// drawn as finely as the view's own.
+export function drilledBoard(scene: PcbScene, board: Board3d, { viaHoles, grow }: { viaHoles: boolean; grow: number }, top: number, bottom: number): GeoMesh | null {
+	return withTolerance(CURVE_TOLERANCE, () => {
+		const ctx = context(scene, board)
+		const tree = difference(boardOutline(ctx), union(boardHoles(scene, viaHoles, grow)))
+		const m = new MeshBuilder(ctx.cx, ctx.cy)
+		m.cap(tree, top, true)
+		m.cap(tree, bottom, false)
+		m.walls(tree, top, bottom)
+		return m.empty ? null : m.mesh("dielectric", "SURFACE-TOP", "")
+	})
+}
+
+// The board solid's holes (see drilledBoard), as polygons just outside them.
+function boardHoles(scene: PcbScene, viaHoles: boolean, grow: number): Paths64 {
+	const holes = ([] as Paths64)
+	for (const o of scene.objects)
+		for (const h of viaHoles || o.kind !== "via" ? o.holes : []) {
+			if (h.t === "circle") {
+				const r = h.r + (o.pad?.plated ? grow : 0)
+				if (r > 0) holes.push(circleAround(h.x, h.y, r))
+				continue
+			}
+			primPaths(h, holes)
+		}
+	return holes
+}
+
+// One face of the board solid painted (the export's painted pads): the copper on it, as rings (board
+// mils, counter-clockwise) and the faces they split the board's face into. Faces of the painted copper
+// (paint) and of the rest of the face (outer null: the face's own outline), each with the rings inside
+// it as holes; the board's holes are not cut (they are the solid's own: each lies inside one face).
+// Copper is kept PAINT_CLEAR from the board's edge and holes, so no painted ring meets the solid's own
+// edges: copper reaching a hole (a castellation, a track into a slot) is left off around it.
+export interface PaintTree {
+	rings: number[][]
+	faces: { outer: number | null; holes: number[]; paint: boolean }[]
+}
+const PAINT_CLEAR = 1 // mils
+
+export function paintTree(
+	scene: PcbScene,
+	board: Board3d,
+	side: "top" | "bottom",
+	{ exposedOnly, viaHoles, grow, tolerance }: { exposedOnly: boolean; viaHoles: boolean; grow: number; tolerance: number },
+): PaintTree {
+	return withTolerance(tolerance, () => {
+		const ctx = context(scene, board)
+		const out: PaintTree = { rings: [], faces: [{ outer: null, holes: [], paint: false }] }
+		const li = side === "top" ? 0 : ctx.copper.length - 1
+		const layer = ctx.copper[li]
+		if (!layer) return out
+		const paths = ([] as Paths64)
+		for (const o of scene.objects) if (layersOf(ctx, o).includes(layer.key)) for (const p of o.prims) primPaths(p, paths)
+		if (!paths.length) return out
+		let paint = run(ClipperLib.ClipType.ctIntersection, union(paths), inflate(boardOutline(ctx), -PAINT_CLEAR * SCALE, false))
+		const maskKey = side === "top" ? "TOPSOLDER" : "BOTTOMSOLDER"
+		if (exposedOnly && board.stack.some(l => l.kind === "mask" && l.key === maskKey)) {
+			const all = drillsOf(ctx).map(d => (d.circle ? { ...d, path: circleAround(d.circle.x, d.circle.y, d.circle.r) } : d))
+			paint = run(ClipperLib.ClipType.ctIntersection, paint, maskOpenings(ctx, side, maskKey, all, { copper: true, viaHoles, exact: true }))
+		}
+		// Holes the copper runs into or out of: the copper left off round them. (Holes wholly inside the
+		// copper or clear of it stay inside one face.)
+		const box = (p: Path64) => {
+			let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+			for (const q of p) (x0 = Math.min(x0, q.X)), (y0 = Math.min(y0, q.Y)), (x1 = Math.max(x1, q.X)), (y1 = Math.max(y1, q.Y))
+			return [x0, y0, x1, y1] as const
+		}
+		const boxes = paint.map(box)
+		const crossing = ([] as Paths64)
+		for (const hole of inflate(union(boardHoles(scene, viaHoles, grow)), PAINT_CLEAR * SCALE, false)) {
+			const [a, b, c, d] = box(hole)
+			const near = paint.filter((_, i) => boxes[i]![0] <= c && boxes[i]![2] >= a && boxes[i]![1] <= d && boxes[i]![3] >= b)
+			if (!near.length) continue
+			if (run(ClipperLib.ClipType.ctIntersection, [hole], near).length && run(ClipperLib.ClipType.ctDifference, [hole], near).length) crossing.push(hole)
+		}
+		if (crossing.length) paint = run(ClipperLib.ClipType.ctDifference, paint, crossing)
+		const ring = (path: Path64): number | null => {
+			const clean = ClipperLib.Clipper.CleanPolygon(path, 1.5)
+			if (clean.length < 3) return null
+			if (!isPositive(clean)) clean.reverse()
+			return out.rings.push(clean.flatMap(q => [q.X / SCALE, q.Y / SCALE])) - 1
+		}
+		const visit = (node: PolyPathBase, around: PaintTree["faces"][number]) => {
+			for (const island of node.Childs()) {
+				const r = ring(island.Contour())
+				if (r === null) continue
+				around.holes.push(r)
+				const face = { outer: r, holes: [] as number[], paint: true }
+				out.faces.push(face)
+				for (const h of island.Childs()) {
+					const hr = ring(h.Contour())
+					if (hr === null) continue
+					face.holes.push(hr)
+					const rest = { outer: hr, holes: [] as number[], paint: false }
+					out.faces.push(rest)
+					visit(h, rest)
+				}
+			}
+		}
+		visit(treeOf(paint), out.faces[0]!)
+		return out
+	})
+}
+
+// A painted face as the view draws it: the paint's faces (layer: the copper's key) and the rest (layer
+// rest, or none: the board's own face shows), at height z facing up or down, the board's holes cut out.
+export function paintMeshes(scene: PcbScene, board: Board3d, tree: PaintTree, z: number, up: boolean, { viaHoles, grow }: { viaHoles: boolean; grow: number }, copper: string, rest: string | null): GeoMesh[] {
+	return withTolerance(CURVE_TOLERANCE, () => {
+		const ctx = context(scene, board)
+		const holes = union(boardHoles(scene, viaHoles, grow))
+		const filled = ([] as Paths64)
+		for (const f of tree.faces) {
+			if (!f.paint || f.outer === null) continue
+			filled.push(ringPath(tree.rings[f.outer]!))
+			for (const h of f.holes) filled.push(ringPath(tree.rings[h]!).reverse())
+		}
+		const paint = union(filled)
+		const out: GeoMesh[] = []
+		const cap = (t: PolyTree64, layer: string) => {
+			const m = new MeshBuilder(ctx.cx, ctx.cy)
+			m.cap(t, z, up)
+			if (!m.empty) out.push(m.mesh("paint", layer, ""))
+		}
+		if (paint.length) cap(difference(paint, holes), copper)
+		if (rest) cap(difference(run(ClipperLib.ClipType.ctDifference, boardOutline(ctx), paint), holes), rest)
+		return out
+	})
+}
+
+// The plating of plated holes (true cylinders too): a tube from the finished hole (r, mils) out by the
+// plating (grow, mils).
+export function platingTubes(scene: PcbScene, board: Board3d, holes: { x: number; y: number; r: number }[], grow: number, top: number, bottom: number): GeoMesh | null {
+	if (!holes.length) return null
+	return withTolerance(CURVE_TOLERANCE, () => {
+		const ctx = context(scene, board)
+		const m = new MeshBuilder(ctx.cx, ctx.cy)
+		for (const h of holes) {
+			const tree = difference([circleAround(h.x, h.y, h.r + grow)], [circleAround(h.x, h.y, h.r)])
+			m.cap(tree, top, true)
+			m.cap(tree, bottom, false)
+			m.walls(tree, top, bottom)
+		}
+		return m.empty ? null : m.mesh("barrel", "MULTILAYER", "")
 	})
 }
 

@@ -169,6 +169,10 @@ export class BoardEngine {
 	private selected: Set<number> | null = null
 	private notFitted = new Set<number>() // components the shown variant leaves off: no body
 	private hiddenParts = new Set<number>() // components hidden by hand: no body
+	// The STEP export's preview (setExportPreview): its board solids in place of the board's layers, and
+	// the parts it writes; the last few builds kept, so going back to a setting is instant.
+	private exportView: { layers: BoardLayers; parts: boolean; skipParts: ReadonlySet<number> } | null = null
+	private readonly exportBuilt = new Map<GeoMesh[], BoardLayers>()
 	private frameRequest = 0
 	private pointer: { x: number; y: number } | null = null // the cursor over the view (client px): F flips about it
 	private turnFrame = 0 // a turn's animation frame (F, the view cube), while it turns
@@ -232,6 +236,41 @@ export class BoardEngine {
 		this.requestRender()
 	}
 
+	// The board as the STEP export writes it (exportPreview's meshes: the board solid, copper, mask,
+	// silkscreen, plating), with the parts it writes (all of them but skipParts, or none), or the board
+	// as ever (null). The silkscreen and the plating show as asked. While shown, the Objects panel's
+	// types, the layer modes, hidden parts and the variant's not-fitted parts change nothing (the export
+	// writes every part); the solder joints and paste, not in the file, are not drawn. Picking still
+	// uses the board's own layers.
+	setExportPreview(preview: { meshes: GeoMesh[]; parts: boolean; skipParts: ReadonlySet<number>; silkscreen: boolean; platedHoles: boolean } | null) {
+		if (this.exportView) this.world.remove(this.exportView.layers.group)
+		this.exportView = null
+		if (preview) {
+			let layers = this.exportBuilt.get(preview.meshes)
+			if (layers) this.exportBuilt.delete(preview.meshes)
+			else {
+				layers = buildBoardLayers(preview.meshes, this.data.colors, this.dimmer)
+				for (const m of layers.meshes) m.raycast = () => {}
+			}
+			this.exportBuilt.set(preview.meshes, layers)
+			for (const [meshes, old] of this.exportBuilt) {
+				if (this.exportBuilt.size <= EXPORT_BUILDS) break
+				this.exportBuilt.delete(meshes)
+				disposeLayers(old)
+			}
+			for (const m of layers.meshes) m.visible = m.userData.role === "silk" ? preview.silkscreen : m.userData.role === "barrel" ? preview.platedHoles : true
+			this.world.add(layers.group)
+			this.exportView = { layers, parts: preview.parts, skipParts: preview.skipParts }
+		}
+		this.board.group.visible = this.exportView === null
+		this.showBoard()
+		this.showParts()
+	}
+
+	get exportPreviewShown() {
+		return this.exportView !== null
+	}
+
 	// Object types switched off in the Objects panel (copper, silkscreen, barrels; "body" = parts).
 	setHiddenKinds(hidden: Set<string>) {
 		this.hiddenKinds = hidden
@@ -264,9 +303,11 @@ export class BoardEngine {
 			m.visible = (kind === "" || !this.hiddenKinds.has(kind)) && (on || mode === "highlight")
 			m.material = on ? (m.userData.material as THREE.Material) : this.ghost(m.userData.material as THREE.Material)
 		}
-		this.fadeParts(!this.hiddenKinds.has("body") && mode !== "only" && !this.bare)
-		this.solder.visible = !this.hiddenKinds.has("solder") && mode !== "only" && !this.bare
-		this.boxes.visible = !this.bare
+		const exported = this.exportView
+		this.fadeParts(exported ? exported.parts : !this.hiddenKinds.has("body") && mode !== "only" && !this.bare)
+		this.solder.visible = !exported && !this.hiddenKinds.has("solder") && mode !== "only" && !this.bare
+		this.boxes.visible = !exported && !this.bare
+		this.paste.visible = !exported
 		this.requestRender()
 	}
 
@@ -430,6 +471,7 @@ export class BoardEngine {
 	}
 
 	private partShown(component: number | null) {
+		if (this.exportView) return component === null || !this.exportView.skipParts.has(component)
 		return component === null || (!this.notFitted.has(component) && !this.hiddenParts.has(component))
 	}
 
@@ -1504,8 +1546,16 @@ export class BoardEngine {
 			}
 		})
 		for (const m of this.board.materials) m.dispose()
+		for (const layers of this.exportBuilt.values()) disposeLayers(layers)
 		this.renderer.dispose()
 	}
+}
+
+const EXPORT_BUILDS = 4 // export previews kept built (see setExportPreview)
+
+function disposeLayers(layers: BoardLayers) {
+	for (const m of layers.meshes) m.geometry.dispose()
+	for (const m of layers.materials) m.dispose()
 }
 
 function sideQuaternion(side: "top" | "bottom") {

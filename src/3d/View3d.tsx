@@ -19,7 +19,9 @@ import { drawMeasure, drawSnapMarker, measureAt, type DrawnMeasure } from "../me
 import { MeasureBar, MeasureLegend } from "../measure/MeasureBar"
 import { MeasureTool, measureKey } from "../measure/tool"
 import { buildSolder } from "./solder"
-import type { StepQuality } from "./step-export/options"
+import { estimateBytes, STEP_OPTIONS_KEY, stepStyle, type StepEstimate, type StepExportOptions, type StepQuality } from "./step-export/options"
+import { partSizes, smallParts } from "./step-export/small-parts"
+import { StepExportPanel } from "./StepExportPanel"
 import { notFittedPaths, type ProjectVariant } from "../model/variants"
 import { useEmbed3d } from "../embed/bridge"
 
@@ -35,6 +37,7 @@ const TAG_GAP = 10 // px between a net label and the point it is pinned to
 const TAG_MARGIN = 24 // px: a label's point is kept this far inside the canvas
 const TAG_SPACE = 6 // px kept clear between two labels
 const MAX_NETS = 8 // nets highlighted at once (Shift+double-click adds to the selected one)
+const EXPORT_PREVIEWS = 4 // export previews kept (see previewKey)
 const SNAP_PX = 10 // CSS px: how far the ruler reaches for something to snap to
 
 const defaultObjects = (): Objects3dState => ({ side: null, hiddenKinds: new Set(useView3dOptions.getState().hiddenKinds) })
@@ -114,43 +117,9 @@ export function View3d({
 	const [extraNets, setExtraNets] = useState<string[]>([])
 	const selectedNetRef = useRef<string | null>(null)
 
-	// Export STEP (the doc bar's button): run in the 3D worker once the board is in, then saved as a
-	// file. Only the primary pane answers it.
-	const exportSeq = useAppStore(s => s.stepExportSeq)
-	const exportOptions = useAppStore(s => s.stepExportOptions)
-	const exportedSeq = useRef(exportSeq)
-	useEffect(() => {
-		if (exportSeq === exportedSeq.current || pane.side !== "primary" || !loaded) return
-		exportedSeq.current = exportSeq
-		const { setStepExporting } = useAppStore.getState()
-		setStepExporting(true)
-		loaded
-			.exportStep(name, exportOptions)
-			.then(r => {
-				const url = URL.createObjectURL(new Blob([r.bytes as Uint8Array<ArrayBuffer>], { type: "model/step" }))
-				const a = document.createElement("a")
-				a.href = url
-				a.download = `${name}.step`
-				document.body.append(a)
-				a.click()
-				a.remove()
-				setTimeout(() => URL.revokeObjectURL(url), 1000)
-			})
-			.catch(e => console.error("STEP export failed", e))
-			.finally(() => setStepExporting(false))
-	}, [exportSeq, exportOptions, loaded, pane.side, name])
-	// The export dialog's size estimate, worked out by the same worker when the dialog asks (the whole
-	// board exported a few times over: too heavy to run unasked).
-	useEffect(() => {
-		if (pane.side !== "primary" || !loaded) return
-		const { setStepEstimator } = useAppStore.getState()
-		setStepEstimator((quality: StepQuality) => loaded.estimateStep(quality))
-		return () => setStepEstimator(null)
-	}, [loaded, pane.side])
-
 	// Everything is fetched (usually already, in the background) before anything is shown.
 	useEffect(() => {
-		if (!data) return
+		if (!data || preloaded) return
 		if (!data.pcb) return setLoaded(null)
 		const load = load3d(parser, data, board, readBoard, pane.side)
 		setProgress({ done: 0, total: 0 })
@@ -676,10 +645,99 @@ export function View3d({
 		return () => window.removeEventListener("keydown", key)
 	}, [active, ready])
 
-	const status = ready ? "ready" : loaded === null ? "none" : "loading"
+	// The STEP export panel (the doc bar's Export STEP), in the primary pane only: while it is open, the
+	// board as its settings export it (the export's own board solids, built on the preview worker; the
+	// parts it writes).
 	const embedded = useEmbed3d(s => s.onPick !== null) // a host app's frame: just the board, none of the viewer's tools
+	const stepDraft = useAppStore(s => s.stepDraft)
+	const draft = pane.side === "primary" && !embedded ? stepDraft : null
+	const exporting = useAppStore(s => s.stepExporting)
+	const sizes = useMemo(() => (loaded && draft ? partSizes(loaded.scene, loaded.board, loaded.models) : null), [loaded, draft !== null])
+	const partCount = useMemo(() => (loaded ? new Set(loaded.board.bodies.map(b => b.component).filter(c => c !== null)).size : 0), [loaded])
+	const skipped = useMemo(() => (draft?.parts && draft.smallParts && sizes ? smallParts(sizes, draft.smallPartSize) : new Set<number>()), [draft, sizes])
+	const previews = useRef<{ for: Loaded3d | null; built: Map<string, Promise<GeoMesh[]>> }>({ for: null, built: new Map() })
+	const [shownPreview, setShownPreview] = useState<{ key: string; meshes: GeoMesh[] } | null>(null)
+	const key = draft && previewKey(draft)
+	useEffect(() => {
+		if (!loaded || !draft || !key) return
+		const cache = previews.current
+		if (cache.for !== loaded) {
+			cache.for = loaded
+			cache.built.clear()
+		}
+		let job = cache.built.get(key)
+		if (job) cache.built.delete(key)
+		else job = loaded.exportPreview(previewOptions(draft))
+		cache.built.set(key, job)
+		for (const k of cache.built.keys()) if (cache.built.size > EXPORT_PREVIEWS) cache.built.delete(k)
+		let live = true
+		job.then(
+			meshes => live && setShownPreview({ key, meshes }),
+			e => {
+				console.error("STEP export preview failed", e)
+				cache.built.delete(key)
+			},
+		)
+		return () => {
+			live = false
+		}
+	}, [loaded, key])
+	const previewShown = draft !== null && shownPreview !== null && previews.current.for === loaded
+	useEffect(() => {
+		if (!ready) return
+		if (!draft || !shownPreview || previews.current.for !== loaded) return ready.setExportPreview(null)
+		ready.setExportPreview({ meshes: shownPreview.meshes, parts: draft.parts, skipParts: skipped, silkscreen: draft.silkscreen, platedHoles: draft.platedHoles })
+	}, [ready, loaded, draft, shownPreview, skipped])
+	useEffect(() => {
+		if (!draft) setShownPreview(null)
+	}, [draft === null])
+	// The file's size: what each setting adds, worked out by the 3D worker per curve quality (the whole
+	// board exported a few times over: only while the panel is open).
+	const [estimates, setEstimates] = useState<{ for: Loaded3d | null; by: Partial<Record<StepQuality, StepEstimate>> }>({ for: null, by: {} })
+	const estimate = estimates.for === loaded && draft ? estimates.by[draft.quality] : undefined
+	useEffect(() => {
+		if (!loaded || !draft || estimate) return
+		let live = true
+		const quality = draft.quality
+		loaded
+			.estimateStep(quality)
+			.then(e => live && setEstimates(prev => ({ for: loaded, by: { ...(prev.for === loaded ? prev.by : {}), [quality]: e } })))
+			.catch(e => console.error("STEP size estimate failed", e))
+		return () => {
+			live = false
+		}
+	}, [loaded, draft?.quality, draft !== null, estimate])
+	const exportNow = () => {
+		if (!loaded || !draft) return
+		try {
+			localStorage.setItem(STEP_OPTIONS_KEY, JSON.stringify(draft))
+		} catch {
+			// storage blocked: the choice lasts this visit only
+		}
+		const { setStepExporting, setStepPanelOpen } = useAppStore.getState()
+		setStepPanelOpen(false)
+		setStepExporting(true)
+		loaded
+			.exportStep(name, draft, [...skipped])
+			.then(r => {
+				const url = URL.createObjectURL(new Blob([r.bytes as Uint8Array<ArrayBuffer>], { type: "model/step" }))
+				const a = document.createElement("a")
+				a.href = url
+				a.download = `${name}.step`
+				document.body.append(a)
+				a.click()
+				a.remove()
+				setTimeout(() => URL.revokeObjectURL(url), 1000)
+			})
+			.catch(e => console.error("STEP export failed", e))
+			.finally(() => setStepExporting(false))
+	}
+
+	// Still building the board for the settings shown in the panel: the view greys and a wheel turns.
+	const previewUpdating = draft !== null && !(previewShown && shownPreview?.key === key)
+	const status = ready ? "ready" : loaded === null ? "none" : "loading"
 	return (
-		<div className={`view3d${measuring ? " measuring" : ""}`} data-status={status}>
+		<div className={`view3d${measuring ? " measuring" : ""}`} data-status={status} data-export-preview={draft ? (previewUpdating ? "updating" : "ready") : undefined}>
 			{/* Hidden until ready, then left to inherit: "visible" here would show it through the home screen
 			    while the viewer is parked behind it (visibility: hidden on the host). */}
 			<canvas ref={canvas} className="view3d-canvas" style={{ visibility: ready ? undefined : "hidden" }} />
@@ -726,7 +784,7 @@ export function View3d({
 					{hoverNet}
 				</div>
 			)}
-			{ready && !embedded && hiddenParts.size > 0 && (
+			{ready && !embedded && hiddenParts.size > 0 && !previewShown && (
 				<button className="pcb-mirror-badge" onClick={() => useAppStore.getState().setView3dPanelOpen(true)}>
 					<EyeOff size={14} />
 					{hiddenParts.size} {hiddenParts.size === 1 ? "part" : "parts"} hidden
@@ -753,8 +811,40 @@ export function View3d({
 					onClose={() => useAppStore.getState().setView3dPanelOpen(false)}
 				/>
 			)}
+			{ready && draft && previewUpdating && (
+				<div className="view3d-export-busy" role="status" aria-label="Updating the view">
+					<div className="view3d-spinner" />
+				</div>
+			)}
+			{ready && draft && (
+				<StepExportPanel
+					options={draft}
+					onChange={o => useAppStore.getState().setStepDraft(o)}
+					small={{ left: skipped.size, parts: partCount }}
+					bytes={estimate ? estimateBytes(estimate, draft, skipped) : null}
+					updating={previewUpdating}
+					exporting={exporting}
+					onExport={exportNow}
+					onClose={() => useAppStore.getState().setStepPanelOpen(false)}
+				/>
+			)}
 		</div>
 	)
+}
+
+// What the export preview's board solids depend on (exportPreview): the copper and the mask and how
+// each is written (stepStyle; the copper under the mask only counts with both as solids), drilled vias
+// and the curve quality. The silkscreen
+// and the plating are always built (the view shows or hides them); the plating's 25 µm in the board's
+// holes is always drilled; the mask as tiles or one face looks the same.
+function previewKey(o: StepExportOptions): string {
+	const s = stepStyle(o)
+	return [s.solidCopper, s.paintedCopper, s.solidMask, s.colourMask, s.solidCopper && s.solidMask && o.copperUnderMask, o.viaHoles, o.quality].join("/")
+}
+
+function previewOptions(o: StepExportOptions): StepExportOptions {
+	const s = stepStyle(o)
+	return { ...o, copperUnderMask: s.solidCopper && s.solidMask && o.copperUnderMask, silkscreen: true, platedHoles: true, maskOneFace: true }
 }
 
 // Perspective / Orthographic, a two-way slider over the top left of the canvas (beside the Objects

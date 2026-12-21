@@ -51,6 +51,12 @@ export function buildBoardLayers(meshes: GeoMesh[], c: Board3dColors, dimmer: Di
 	const maskBottom = mask(c.bottomMask, c.bottomMaskOpacity)
 	const silkTop = phong(c.topSilk)
 	const silkBottom = phong(c.bottomSilk)
+	// Colour on the board's own face (the STEP export's painted pads and board colour): opaque, pulled
+	// forward over the face it lies on.
+	const paint = (color: Rgb) => phong(color, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })
+	const paintCopper = paint(c.copper)
+	const paintTop = paint(c.topMask)
+	const paintBottom = paint(c.bottomMask)
 
 	const group = new THREE.Group()
 	const out: THREE.Mesh[] = []
@@ -72,6 +78,9 @@ export function buildBoardLayers(meshes: GeoMesh[], c: Board3dColors, dimmer: Di
 			case "silk":
 				material = m.layer === "TOPOVERLAY" ? silkTop : silkBottom
 				break
+			case "paint":
+				material = m.layer === "TOPSOLDER" ? paintTop : m.layer === "BOTTOMSOLDER" ? paintBottom : paintCopper
+				break
 		}
 		const geometry = geometryOf(m)
 		if (m.role === "barrel") barrelShade(geometry)
@@ -82,7 +91,7 @@ export function buildBoardLayers(meshes: GeoMesh[], c: Board3dColors, dimmer: Di
 		group.add(mesh)
 		out.push(mesh)
 	}
-	return { group, meshes: out, materials: [copper, barrel, edge, npth, surfaceTop, surfaceBottom, maskTop, maskBottom, silkTop, silkBottom] }
+	return { group, meshes: out, materials: [copper, barrel, edge, npth, surfaceTop, surfaceBottom, maskTop, maskBottom, silkTop, silkBottom, paintCopper, paintTop, paintBottom] }
 }
 
 // A copper slab's side walls, a shade under its faces.

@@ -11,7 +11,7 @@ import type { ModelFiles } from "../kicad/board3d"
 import { fetchLibraryModel } from "../kicad/library-models"
 import type { Board3d } from "./board3d"
 import { buildBoardGeometry, buildHighlightGeometry, type GeoMesh } from "./board-geometry"
-import { estimateStep, exportStep, type StepEstimate, type StepExportOptions } from "./step-export/export-step"
+import { estimateStep, exportPreview, exportStep, type StepEstimate, type StepExportOptions } from "./step-export/export-step"
 import type { StepQuality } from "./step-export/options"
 
 let doc: OpenBoard | null = null
@@ -55,10 +55,11 @@ const api = {
 		const bytes = await modelBytes(key)
 		return bytes ? transfer(bytes, [bytes.buffer as ArrayBuffer]) : null
 	},
-	// The board as a STEP assembly (see exportStep), every embedded model read from the board.
-	async exportStep(name: string, options: StepExportOptions) {
+	// The board as a STEP assembly (see exportStep), every embedded model read from the board; the parts
+	// skipped (component indexes) left out.
+	async exportStep(name: string, options: StepExportOptions, skipParts: number[] = []) {
 		if (!doc || !scene || !board) throw new Error("No board open")
-		const r = exportStep(scene, board, await stepFiles(), name, options)
+		const r = exportStep(scene, board, await stepFiles(), name, options, { skipParts: new Set(skipParts) })
 		return transfer(r, [r.bytes.buffer as ArrayBuffer])
 	},
 	// What each export setting adds to the file, at a quality (see estimateStep); the parts' share, the
@@ -70,6 +71,13 @@ const api = {
 		const e = estimateStep(scene, board, await stepFiles(), quality, estimates.values().next().value?.parts)
 		estimates.set(quality, e)
 		return e
+	},
+	// The board's own solids as the export writes them with these settings, as the view shows them (see
+	// exportPreview). Run on a worker of its own (see prefetch), never behind the size estimate.
+	exportPreview(options: StepExportOptions) {
+		if (!scene || !board) throw new Error("No board open")
+		const meshes = exportPreview(scene, board, options)
+		return transfer(meshes, buffersOf(meshes))
 	},
 	highlight(ids: number[]) {
 		const meshes = scene && board ? buildHighlightGeometry(scene, board, ids) : []

@@ -17,6 +17,16 @@ export interface Region {
 	holes: Ring[]
 }
 
+// A solid's top or bottom face split into faces of their own colours (a board's faces painted with its
+// solder mask and copper): rings (polygons, mm, counter-clockwise) and the faces they bound. A face's
+// outer and holes are rings of the split, or the region's own rings ({ region: k }: 0 its outer ring, k
+// its hole k - 1); every ring bounds exactly two faces (one outside it, one inside), every region ring one.
+export type FaceRef = { ring: number } | { region: number }
+export interface FaceSplit {
+	rings: number[][]
+	faces: { outer: FaceRef; holes: FaceRef[]; rgb: [number, number, number] }[]
+}
+
 // A STEP real: always with a decimal point ("2.", "0.5", "1.5E-07"), rounded to 1e-9 mm.
 export const num = (v: number) => {
 	const r = Number.isFinite(v) ? Math.round(v * 1e9) / 1e9 : 0
@@ -181,6 +191,12 @@ export class StepWriter {
 	// A solid: the region extruded from z0 up to z1 (MANIFOLD_SOLID_BREP). Polygon edges are lines,
 	// circles and arcs true circles with cylindrical walls (a whole circle split in two half faces).
 	prism(region: Region, z0: number, z1: number): number {
+		return this.splitPrism(region, z0, z1).solid
+	}
+
+	// A prism (as prism) whose top and bottom faces are split as given (see FaceSplit): the solid, and
+	// each split face with its colour (for colour()).
+	splitPrism(region: Region, z0: number, z1: number, split: { top?: FaceSplit; bottom?: FaceSplit } = {}): { solid: number; faces: { item: number; rgb: [number, number, number] }[] } {
 		const faces: number[] = []
 		const top: number[] = [] // loops of the top face (first: outer)
 		const bottom: number[] = []
@@ -198,9 +214,10 @@ export class StepWriter {
 				const tAB = this.edge(tA, tB, ct), tBA = this.edge(tB, tA, ct)
 				const bAB = this.edge(bA, bB, cb), bBA = this.edge(bB, bA, cb)
 				const vA = this.lineEdge(bA, tA, [x + r, y, z0], [x + r, y, z1]), vB = this.lineEdge(bB, tB, [x - r, y, z0], [x - r, y, z1])
-				// A hole runs clockwise in the top face, counter-clockwise in the bottom one.
-				top.push(this.loop([[tBA, false], [tAB, false]], hole))
-				bottom.push(this.loop([[bAB, true], [bBA, true]], hole))
+				// A hole runs clockwise in the top face, counter-clockwise in the bottom one; an outer ring (a
+				// plating tube's) the other way round.
+				top.push(this.loop(hole ? [[tBA, false], [tAB, false]] : [[tAB, true], [tBA, true]], hole))
+				bottom.push(this.loop(hole ? [[bAB, true], [bBA, true]] : [[bBA, false], [bAB, false]], hole))
 				// The wall faces into the hole (or out, for a round outer ring): its surface normal points
 				// away from the material.
 				const cyl = this.add(`CYLINDRICAL_SURFACE('',#${this.axis([x, y, z0])},${num(r)})`)
@@ -254,10 +271,37 @@ export class StepWriter {
 		})
 		const planeTop = this.add(`PLANE('',#${this.axis([0, 0, z1])})`)
 		const planeBottom = this.add(`PLANE('',#${this.axis([0, 0, z0], [0, 0, -1], [1, 0, 0])})`)
-		faces.push(this.add(`ADVANCED_FACE('',(${top.map(l => "#" + l).join(",")}),#${planeTop},.T.)`))
-		faces.push(this.add(`ADVANCED_FACE('',(${bottom.map(l => "#" + l).join(",")}),#${planeBottom},.T.)`))
+		const painted: { item: number; rgb: [number, number, number] }[] = []
+		for (const [cut, bounds, plane, z, up] of [[split.top, top, planeTop, z1, true], [split.bottom, bottom, planeBottom, z0, false]] as const) {
+			if (!cut) {
+				faces.push(this.add(`ADVANCED_FACE('',(${bounds.map(l => "#" + l).join(",")}),#${plane},.T.)`))
+				continue
+			}
+			// Each ring's edges, once: the faces either side of it share them (a closed shell).
+			const edges = cut.rings.map(pts => {
+				const n = pts.length / 2
+				const vs = Array.from({ length: n }, (_, i) => this.vertex(pts[i * 2]!, pts[i * 2 + 1]!, z))
+				return vs.map((v, i) => {
+					const j = (i + 1) % n
+					return this.lineEdge(v, vs[j]!, [pts[i * 2]!, pts[i * 2 + 1]!, z], [pts[j * 2]!, pts[j * 2 + 1]!, z])
+				})
+			})
+			// A ring keeps its face on the left seen from the face's side: counter-clockwise for an outer
+			// ring seen from above, the other way for a hole or from below.
+			const bound = (ref: FaceRef, hole: boolean) => {
+				if ("region" in ref) return bounds[ref.region]!
+				const e = edges[ref.ring]!
+				const forward = up !== hole
+				return this.loop(forward ? e.map(x => [x, true] as [number, boolean]) : [...e].reverse().map(x => [x, false] as [number, boolean]), hole)
+			}
+			for (const f of cut.faces) {
+				const face = this.add(`ADVANCED_FACE('',(${[bound(f.outer, false), ...f.holes.map(h => bound(h, true))].map(l => "#" + l).join(",")}),#${plane},.T.)`)
+				faces.push(face)
+				painted.push({ item: face, rgb: f.rgb })
+			}
+		}
 		const shell = this.add(`CLOSED_SHELL('',(${faces.map(f => "#" + f).join(",")}))`)
-		return this.add(`MANIFOLD_SOLID_BREP('',#${shell})`)
+		return { solid: this.add(`MANIFOLD_SOLID_BREP('',#${shell})`), faces: painted }
 	}
 
 	// A flat face at height z facing up (+z) or down: the region's outline with its holes. Gathered

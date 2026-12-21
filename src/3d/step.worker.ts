@@ -35,7 +35,6 @@ async function read(bytes: Uint8Array) {
 	return { root: r.root, meshes, meshColour, faceColour }
 }
 const lin = (c: number[] | null | undefined) => (c ? c.map(srgbToLinear) : undefined)
-type Read = NonNullable<Awaited<ReturnType<typeof read>>>
 
 // Meshes into one StepMesh, each painted by colourOf (mesh-wide) and faceOf (per face, over it).
 function merge(meshes: any[], colourOf: (m: number) => number[] | undefined, faceOf: (m: number, f: number) => number[] | undefined): StepMesh {
@@ -79,54 +78,9 @@ async function convert(bytes: Uint8Array): Promise<StepMesh | null> {
 	return r && merge(r.meshes, r.meshColour, r.faceColour)
 }
 
-// The part models an assembly embeds, read once (the preview sends the same few every time).
-const models = new Map<string, Promise<Read | null>>()
-function readModel(bytes: Uint8Array) {
-	let sum = 0
-	for (let k = 0; k < bytes.length; k += 61) sum = (sum * 31 + bytes[k]!) | 0
-	const key = `${bytes.length}:${sum}`
-	if (!models.has(key)) models.set(key, read(bytes))
-	return models.get(key)!
-}
-
-// An assembly the STEP export wrote (the export dialog's preview board), with the colours occt loses
-// reading it whole: each of its layers (a part named in layers, with its colour as written, sRGB) in
-// that colour, and each embedded model's faces in the colours of that model read on its own, matched
-// by face count (the export copies a model whole).
-async function convertAssembly(bytes: Uint8Array, layers: Record<string, number[]>, models: Uint8Array[]): Promise<StepMesh | null> {
-	const r = await read(bytes)
-	if (!r) return null
-	const own = (await Promise.all(models.map(readModel))).filter((m): m is Read => m !== null)
-	const layerOf = new Map<number, number[]>()
-	const walk = (node: any, colour: number[] | undefined) => {
-		const c = (node.name && layers[node.name] ? lin(layers[node.name]) : undefined) ?? colour
-		for (const m of node.meshes ?? []) if (c) layerOf.set(m, c)
-		for (const child of node.children ?? []) walk(child, c)
-	}
-	walk(r.root, undefined)
-	// Each model mesh's counterpart in the model files: the same number of faces.
-	const source = r.meshes.map(m => {
-		const faces = (m.brep_faces ?? []).length
-		for (const o of own) {
-			const k = o.meshes.findIndex(x => (x.brep_faces ?? []).length === faces)
-			if (k >= 0) return { o, k }
-		}
-		return null
-	})
-	return merge(
-		r.meshes,
-		m => layerOf.get(m) ?? r.meshColour(m) ?? (source[m] ? source[m].o.meshColour(source[m].k) : undefined),
-		(m, f) => (layerOf.has(m) ? undefined : (r.faceColour(m, f) ?? (source[m] ? source[m].o.faceColour(source[m].k, f) : undefined))),
-	)
-}
-
 const api = {
 	async convert(bytes: Uint8Array) {
 		const mesh = await convert(bytes)
-		return mesh ? transfer(mesh, [mesh.positions.buffer, mesh.normals.buffer, mesh.colors.buffer, mesh.index.buffer]) : null
-	},
-	async convertAssembly(bytes: Uint8Array, layers: Record<string, number[]>, models: Uint8Array[]) {
-		const mesh = await convertAssembly(bytes, layers, models)
 		return mesh ? transfer(mesh, [mesh.positions.buffer, mesh.normals.buffer, mesh.colors.buffer, mesh.index.buffer]) : null
 	},
 }

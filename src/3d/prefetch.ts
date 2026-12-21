@@ -23,7 +23,8 @@ export interface Loaded3d {
 	geometry: BoardGeometry
 	models: Map<string, StepMesh | null> // null: the file could not be converted
 	highlight(ids: number[]): Promise<GeoMesh[]> // a selection's copper, as geometry
-	exportStep(name: string, options: StepExportOptions): Promise<StepExportResult> // the board as a STEP assembly
+	exportStep(name: string, options: StepExportOptions, skipParts?: number[]): Promise<StepExportResult> // the board as a STEP assembly
+	exportPreview(options: StepExportOptions): Promise<GeoMesh[]> // the board's own solids in that export, for the view
 	estimateStep(quality: StepQuality): Promise<StepEstimate> // what each export setting adds to the file
 }
 
@@ -38,7 +39,10 @@ export type Side = "primary" | "secondary" | "preview"
 const loads = new WeakMap<ProjectData, Load3d>()
 // One 3D worker per side: a newly opened project replaces the last one's; a compared commit (the
 // secondary) has its own, so loading it doesn't end the primary's (whose highlights still need it).
+// The export preview has a second one, started when first asked for, so a preview never waits behind
+// the size estimate's exports.
 const workers = new Map<string, { remote: Remote<BoardWorkerApi>; terminate(): void }>()
+const previewWorkers = new Map<string, { remote: Remote<BoardWorkerApi>; terminate(): void }>()
 
 // The part that needs only the board file: opened in the 3D worker, its geometry built and its part
 // models converted. Started as soon as the project opens (startBoard3d), alongside the schematic, not
@@ -49,6 +53,7 @@ interface Board3dLoad {
 	geometry: Promise<BoardGeometry>
 	models: Promise<Map<string, StepMesh | null>>
 	progress: { done: number; total: number }
+	preview(): Promise<Remote<BoardWorkerApi>> // the export preview's worker, with the board open
 }
 const boards = new Map<string, { key: string; load: Board3dLoad }>() // per side
 
@@ -56,12 +61,15 @@ export function startBoard3d(key: string, readBoard: ReadBoard, side: Side = "pr
 	const known = boards.get(side)
 	if (known?.key === key) return known.load
 	workers.get(side)?.terminate()
+	previewWorkers.get(side)?.terminate()
+	previewWorkers.delete(side)
 	const w = new Worker(new URL("./board.worker.ts", import.meta.url), { type: "module" })
 	const remote = wrap<BoardWorkerApi>(w)
 	workers.set(side, { remote, terminate: () => w.terminate() })
 	const progress = { done: 0, total: 0 }
 	const files = readBoard.files
-	const board = readBoard().then(async bytes =>
+	const bytes = readBoard()
+	const board = bytes.then(async bytes =>
 		files ? remote.open(bytes, { boardPath: files.boardPath, files: await files.list(), resolved: files.resolved }, proxy((path: string) => files.read(path))) : remote.open(bytes),
 	)
 	const geometry = board.then(() => remote.geometry())
@@ -80,7 +88,22 @@ export function startBoard3d(key: string, readBoard: ReadBoard, side: Side = "pr
 		)
 		return out
 	})
-	const load = { remote, board, geometry, models, progress }
+	let preview: Promise<Remote<BoardWorkerApi>> | null = null
+	const load = {
+		remote,
+		board,
+		geometry,
+		models,
+		progress,
+		preview: () =>
+			(preview ??= bytes.then(async b => {
+				const pw = new Worker(new URL("./board.worker.ts", import.meta.url), { type: "module" })
+				const r = wrap<BoardWorkerApi>(pw)
+				previewWorkers.set(side, { remote: r, terminate: () => pw.terminate() })
+				await r.open(b)
+				return r
+			})),
+	}
 	boards.set(side, { key, load })
 	board.catch(() => boards.get(side)?.load === load && boards.delete(side))
 	return load
@@ -97,7 +120,16 @@ export function load3d(parser: Parser, data: ProjectData, boardKey: string, read
 		const [geometry, models] = await Promise.all([early.geometry, early.models])
 		// The PCB view's part boxes, fitted to the models now that they are in (it redraws on view3dPrepared).
 		fitBoxesToModels(scene, board, models)
-		return { scene, board, geometry, models, highlight: ids => remote.highlight(ids), exportStep: (name, options) => remote.exportStep(name, options), estimateStep: quality => remote.estimateStep(quality) }
+		return {
+			scene,
+			board,
+			geometry,
+			models,
+			highlight: ids => remote.highlight(ids),
+			exportStep: (name, options, skipParts) => remote.exportStep(name, options, skipParts),
+			exportPreview: async options => (await early.preview()).exportPreview(options),
+			estimateStep: quality => remote.estimateStep(quality),
+		}
 	})()
 	load = { done, progress }
 	done.catch(() => loads.delete(data))

@@ -72,7 +72,7 @@ describe.skipIf(!hasCorpus)("STEP export", () => {
 			const bit = (i: number) => (bits & (1 << i)) !== 0
 			const [copper, copperUnderMask, platedHoles, mask, silkscreen, viaHoles] = [bit(0), bit(1), bit(2), bit(3), bit(4), bit(5)]
 			if (copperUnderMask && !(copper && mask)) continue
-			const o: StepExportOptions = { onePart: false, parts: false, copper, copperUnderMask, platedHoles, mask, maskOneFace: true, silkscreen, viaHoles, quality: "standard" }
+			const o: StepExportOptions = { onePart: false, parts: false, smallParts: false, smallPartSize: 3, copper, copperStyle: "solid", copperUnderMask, platedHoles, mask, maskStyle: "solid", maskOneFace: true, silkscreen, viaHoles, quality: "standard" }
 			const { bytes } = exportStep(scene, board, new Map(), "Camera", o)
 			const names = [...new TextDecoder("latin1").decode(bytes).matchAll(/NEXT_ASSEMBLY_USAGE_OCCURRENCE\('\d+','([^']*)'/g)].map(m => m[1]).sort()
 			const want = ["Board", ...(copper ? ["Top Copper", "Bottom Copper"] : []), ...(platedHoles ? ["Plated Holes"] : []), ...(mask ? ["Top Solder Mask", "Bottom Solder Mask"] : []), ...(silkscreen ? ["Top Silkscreen", "Bottom Silkscreen"] : [])].sort()

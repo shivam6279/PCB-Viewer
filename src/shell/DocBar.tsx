@@ -1,6 +1,4 @@
 import type { ReactNode } from "react"
-import { createPortal } from "react-dom"
-import { StepExportDialog } from "../3d/StepExportDialog"
 import { HotkeysButton } from "./Hotkeys"
 import { SheetPicker } from "./SheetPicker"
 import { flattenHierarchy } from "../model/hierarchy"
@@ -44,7 +42,7 @@ export function DocBar({ project, tab, activeSheetId, onTab, onSelectSheet, righ
 	const stackupOpen = useAppStore(s => s.pcbStackupOpen)
 	const view3dPanelOpen = useAppStore(s => s.view3dPanelOpen)
 	const stepExporting = useAppStore(s => s.stepExporting)
-	const stepDialogOpen = useAppStore(s => s.stepDialogOpen)
+	const stepPanelOpen = useAppStore(s => s.stepDraft !== null)
 	const measuring = useAppStore(s => s.measuring)
 	const netColors = useAppStore(s => s.netColors)
 	const enabled = (t: ViewTab) => tabEnabled(project, t)
@@ -78,7 +76,7 @@ export function DocBar({ project, tab, activeSheetId, onTab, onSelectSheet, righ
 					</button>
 				)}
 				{tab === "3d" && hasPcb && (
-					<button className="docbar-tool" disabled={stepExporting} onClick={() => useAppStore.getState().setStepDialogOpen(true)}>
+					<button className={`docbar-tool${stepPanelOpen ? " on" : ""}`} disabled={stepExporting} aria-pressed={stepPanelOpen} onClick={() => useAppStore.getState().setStepPanelOpen(!stepPanelOpen)}>
 						<Download size={16} />
 						{stepExporting ? "Exporting…" : "Export STEP"}
 					</button>
@@ -111,11 +109,6 @@ export function DocBar({ project, tab, activeSheetId, onTab, onSelectSheet, righ
 				)}
 				<HotkeysButton tab={tab} />
 			</div>
-			{stepDialogOpen &&
-				createPortal(
-					<StepExportDialog onExport={options => useAppStore.getState().requestStepExport(options)} onClose={() => useAppStore.getState().setStepDialogOpen(false)} />,
-					document.body,
-				)}
 		</div>
 	)
 }

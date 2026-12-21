@@ -4,7 +4,7 @@ import type { ProjectData } from "../parse/project-data"
 import type { ProjectSource } from "../source/types"
 import type { Parser } from "../parse/parser"
 import type { FileChange } from "../diff/diff"
-import { DEFAULT_STEP_OPTIONS, type StepEstimate, type StepExportOptions, type StepQuality } from "../3d/step-export/options"
+import { storedStepOptions, type StepExportOptions } from "../3d/step-export/options"
 import { SNAP_KINDS, type Measure, type MeasureMode, type SnapKind } from "../measure/measure"
 
 export type ViewTab = "sch" | "pcb" | "3d" | "bom"
@@ -83,11 +83,10 @@ interface AppState {
 	view3dPrepared: boolean // the 3D data is in: the 3D view may be built ahead, hidden
 	view3dProjection: Projection3d // remembered in this browser
 	view3dHidden: Set<string> // parts hidden by hand in the 3D view (partKey), for the open board
-	stepExportSeq: number // bumped when the 3D view should export the board as STEP
-	stepExportOptions: StepExportOptions // the settings of the last export asked for
 	stepExporting: boolean
-	stepDialogOpen: boolean
-	stepEstimator: ((quality: StepQuality) => Promise<StepEstimate>) | null // the open board's, once the 3D view has it
+	// The STEP export panel's settings while it is open (the 3D view shows the board as they export it),
+	// else null.
+	stepDraft: StepExportOptions | null
 	// The ruler (PCB and 3D views): on or off, the measurements made on the open board, what points
 	// snap to (remembered in this browser) and the kind of measurement the next one starts as.
 	measuring: boolean
@@ -122,10 +121,9 @@ interface AppState {
 	setView3dPrepared(prepared: boolean): void
 	setView3dProjection(projection: Projection3d): void
 	setView3dHidden(hidden: Set<string>): void
-	requestStepExport(options: StepExportOptions): void
-	setStepDialogOpen(open: boolean): void
+	setStepPanelOpen(open: boolean): void // opened with the settings last exported with
+	setStepDraft(options: StepExportOptions): void
 	setStepExporting(exporting: boolean): void
-	setStepEstimator(estimator: ((quality: StepQuality) => Promise<StepEstimate>) | null): void
 	setMeasuring(on: boolean): void
 	toggleNetColors(view: keyof NetColorViews): void
 	addMeasure(m: Omit<Measure, "id">): number
@@ -198,11 +196,8 @@ export const useAppStore = create<AppState>((set, get) => {
 		pcbStackupOpen: false,
 		view3dFocusSeq: 0,
 		view3dPanelOpen: false,
-		stepExportSeq: 0,
-		stepExportOptions: DEFAULT_STEP_OPTIONS,
 		stepExporting: false,
-		stepDialogOpen: false,
-		stepEstimator: null,
+		stepDraft: null,
 		view3dPrepared: false,
 		view3dProjection: storedProjection(),
 		view3dHidden: new Set(),
@@ -274,10 +269,9 @@ export const useAppStore = create<AppState>((set, get) => {
 			updateViewer({ tab: "3d" })
 		},
 		setView3dPanelOpen: view3dPanelOpen => set({ view3dPanelOpen }),
-		requestStepExport: stepExportOptions => set({ stepExportOptions, stepExportSeq: get().stepExportSeq + 1, stepDialogOpen: false }),
-		setStepDialogOpen: stepDialogOpen => set({ stepDialogOpen }),
+		setStepPanelOpen: open => set({ stepDraft: open ? storedStepOptions() : null }),
+		setStepDraft: stepDraft => set({ stepDraft }),
 		setStepExporting: stepExporting => set({ stepExporting }),
-		setStepEstimator: stepEstimator => set({ stepEstimator }),
 		setView3dPrepared: view3dPrepared => set({ view3dPrepared }),
 		setView3dProjection(view3dProjection) {
 			try {

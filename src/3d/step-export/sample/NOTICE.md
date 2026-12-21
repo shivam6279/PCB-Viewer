@@ -1,6 +1,6 @@
 # Sample part models
 
-The STEP export dialog's preview board places these two models:
+The STEP exporter's test board (sample-board.ts) places these two models:
 
 - `R_0603.step`: the 0603 resistor model from the project's own HoverBall_power board (its embedded
   "0603 resistor.STEP"), unchanged.
