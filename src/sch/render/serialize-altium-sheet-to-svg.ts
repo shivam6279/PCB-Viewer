@@ -139,8 +139,11 @@ export function serializeAltiumSheetToSvg(
     if (!rendered) continue
     const owner = getTopLevelOwner(record, context)
     const ownerIndex = owner ? recordIndex.get(owner) : undefined
+    // A multi-part component's designator carries its part letter (U1A), kept by the per-instance
+    // designator writer (data-suffix, as KiCad units).
+    const suffix = record.recordKind === "34" ? designatorPartSuffix(record, context) : ""
     content.push(
-      `<g data-i="${recordIndex.get(record) ?? -1}" data-k="${escapeXml(record.recordKind ?? "")}"${ownerIndex === undefined ? "" : ` data-o="${ownerIndex}"`}>${rendered}</g>`,
+      `<g data-i="${recordIndex.get(record) ?? -1}" data-k="${escapeXml(record.recordKind ?? "")}"${ownerIndex === undefined ? "" : ` data-o="${ownerIndex}"`}${suffix ? ` data-suffix="${escapeXml(suffix)}"` : ""}>${rendered}</g>`,
     )
   }
   if (options.additionalRecords?.length) {
@@ -449,6 +452,10 @@ function renderSchematicRecord(
     if (kind !== "25" && record.getBoolean("ISHIDDEN") && !options.showHidden)
       return undefined
     if (options.showText === false) return undefined
+    // A pin's parameters (HiddenNetName of a hidden power pin) have no place on the sheet: Altium
+    // does not draw them.
+    if (kind === "41" && getParentSchematicRecord(record, context)?.recordKind === "2")
+      return undefined
     const location = getSchematicLocation(record)
     const x = viewport.toX(location.x)
     const y = viewport.toY(location.y)
@@ -477,9 +484,9 @@ function renderSchematicRecord(
       : sourceText
     if (!text) return undefined
     const shownText =
-      kind === "34" && options.channel
+      (kind === "34" && options.channel
         ? formatChannelDesignator(text, options.channel)
-        : text
+        : text) + (kind === "34" ? designatorPartSuffix(record, context) : "")
     const font = getSchematicFont({
       record,
       sheetRecord: context.sheetRecord,
@@ -1086,6 +1093,19 @@ function getOwningSchematicComponent(
 }
 
 // The outermost component (1) or sheet symbol (15) a record belongs to, if any.
+// Altium draws a multi-part component's designator with the shown part's letter: U1A, U1B. PARTCOUNT
+// counts the parts plus one.
+function designatorPartSuffix(
+  record: AltiumRecord,
+  context: SchematicRenderContext,
+): string {
+  const component = getParentSchematicRecord(record, context)
+  if (!component || component.recordKind !== "1") return ""
+  if ((component.getNumber("PARTCOUNT") ?? 2) - 1 <= 1) return ""
+  const part = component.getNumber("CURRENTPARTID") ?? 1
+  return part >= 1 && part <= 26 ? String.fromCharCode(64 + part) : ""
+}
+
 function getTopLevelOwner(
   record: AltiumRecord,
   context: SchematicRenderContext,

@@ -61,6 +61,8 @@ export function writeWildcardNames(content: Element, names: { designators: Map<n
 		const o = Number(g.getAttribute("data-o"))
 		const text = g.querySelector("text")
 		if (text && write(text, names.designators.get(o), escapeXml)) written.designators.push(o)
+		// a unit's letter (U1A) stays after the written designator
+		if (text && names.designators.get(o) && g.dataset.suffix) text.insertAdjacentHTML("beforeend", escapeXml(g.dataset.suffix))
 		if (text) void restroke(text)
 	}
 	for (const g of content.querySelectorAll<SVGGElement>('g[data-k="25"], g[data-k="17"]')) {

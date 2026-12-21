@@ -501,23 +501,82 @@ function wireColorAt(model: SheetModel, x: number, y: number): string | null {
 
 // ---- images ----
 
+// An embedded image's pixel size, resolution (pixels per inch; null when the file has none) and type: PNG
+// (IHDR, pHYs), JPEG (SOFn, JFIF density) or BMP (header, pixels per metre).
+export function imageInfo(bytes: Uint8Array): { w: number; h: number; ppi: number | null; mime: string } | null {
+	const be32 = (o: number) => ((bytes[o]! << 24) | (bytes[o + 1]! << 16) | (bytes[o + 2]! << 8) | bytes[o + 3]!) >>> 0
+	const be16 = (o: number) => (bytes[o]! << 8) | bytes[o + 1]!
+	const le32 = (o: number) => (bytes[o]! | (bytes[o + 1]! << 8) | (bytes[o + 2]! << 16) | (bytes[o + 3]! << 24)) | 0
+	if (bytes.length > 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+		const w = be32(16), h = be32(20)
+		let ppi: number | null = null
+		for (let o = 8; o + 8 <= bytes.length; ) {
+			const len = be32(o)
+			const type = String.fromCharCode(bytes[o + 4]!, bytes[o + 5]!, bytes[o + 6]!, bytes[o + 7]!)
+			if (type === "pHYs" && len >= 9 && bytes[o + 16] === 1) ppi = be32(o + 8) * 0.0254
+			if (type === "IDAT" || type === "IEND") break
+			o += 12 + len
+		}
+		return { w, h, ppi, mime: "image/png" }
+	}
+	if (bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+		let w = 0, h = 0, ppi: number | null = null
+		for (let o = 2; o + 4 <= bytes.length; ) {
+			if (bytes[o] !== 0xff) break
+			const marker = bytes[o + 1]!, len = be16(o + 2)
+			if (marker === 0xe0 && String.fromCharCode(...bytes.subarray(o + 4, o + 9)) === "JFIF\0") {
+				const unit = bytes[o + 11], dx = be16(o + 12)
+				if (unit === 1 && dx) ppi = dx
+				else if (unit === 2 && dx) ppi = dx * 2.54
+			}
+			if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+				h = be16(o + 5)
+				w = be16(o + 7)
+				break
+			}
+			o += 2 + len
+		}
+		return w && h ? { w, h, ppi, mime: "image/jpeg" } : null
+	}
+	if (bytes.length > 46 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+		const w = Math.abs(le32(18)), h = Math.abs(le32(22)), ppm = le32(38)
+		return { w, h, ppi: ppm > 0 ? ppm * 0.0254 : null, mime: "image/bmp" }
+	}
+	return null
+}
+
 function imageSvg(n: SNode): string {
 	const data = atoms(child(n, "data")).join("").replace(/\s+/g, "")
 	if (!data) return ""
 	const at = child(n, "at")
 	const scale = num(child(n, "scale"), 0, 1)
-	// PNG size from its header; KiCad places images at 300 pixels per inch.
-	let wpx = 0, hpx = 0
+	let info: ReturnType<typeof imageInfo> = null
 	try {
-		const head = atob(data.slice(0, 64))
-		wpx = (head.charCodeAt(16) << 24) | (head.charCodeAt(17) << 16) | (head.charCodeAt(18) << 8) | head.charCodeAt(19)
-		hpx = (head.charCodeAt(20) << 24) | (head.charCodeAt(21) << 16) | (head.charCodeAt(22) << 8) | head.charCodeAt(23)
+		const bin = atob(data)
+		const bytes = new Uint8Array(bin.length)
+		for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k)
+		info = imageInfo(bytes)
 	} catch {
 		return ""
 	}
-	const wmm = (wpx / 300) * 25.4 * scale, hmm = (hpx / 300) * 25.4 * scale
+	if (!info || !info.w || !info.h) return ""
+	// KiCad sizes an image by its own resolution, 300 pixels per inch when the file has none.
+	const ppi = info.ppi && info.ppi > 1 ? info.ppi : 300
+	const wmm = (info.w / ppi) * 25.4 * scale, hmm = (info.h / ppi) * 25.4 * scale
 	const x = num(at, 0) - wmm / 2, y = num(at, 1) - hmm / 2
-	return `<image x="${f(u(x))}" y="${f(u(y))}" width="${f(u(wmm))}" height="${f(u(hmm))}" href="data:image/png;base64,${data}" preserveAspectRatio="none"/>`
+	return `<image x="${f(u(x))}" y="${f(u(y))}" width="${f(u(wmm))}" height="${f(u(hmm))}" href="data:${info.mime};base64,${data}" preserveAspectRatio="none"/>`
+}
+
+// ${NAME} in a symbol field, resolved as KiCad does: the symbol's own fields (REFERENCE, VALUE, any field by
+// name), then the project's text variables; unknown ones stay as written. Nested references resolve too.
+export function resolveFieldVariables(text: string, owner: Item, vars: Record<string, string> | undefined, depth = 0): string {
+	if (!text.includes("${") || depth > 4) return text
+	const props = new Map(children(owner.node, "property").map(p => [(atom(p) ?? "").toUpperCase(), atoms(p)[1] ?? ""]))
+	return text.replace(/\$\{([^}]+)\}/g, (all, key: string) => {
+		const k = key.toUpperCase()
+		const v = k === "REFERENCE" ? (owner.reference ?? props.get("REFERENCE")) : props.get(k) ?? vars?.[key] ?? vars?.[k]
+		return v === undefined ? all : resolveFieldVariables(v, owner, vars, depth + 1)
+	})
 }
 
 // ---- the sheet ----
@@ -564,6 +623,7 @@ export async function renderKicadSheet(model: SheetModel, options: SheetRenderOp
 				let value = atoms(n)[1] ?? ""
 				if (!value) break
 				if (it.designator) value = owner.reference ?? value
+				else value = resolveFieldVariables(value, owner, options.parameters)
 				const designator = name === "Reference"
 				const color = designator ? C.reference : name === "Value" ? C.value : C.field
 				const body = fieldSvg(n, owner, value, color)

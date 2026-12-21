@@ -276,7 +276,11 @@ export function kicadSheetData(model: SheetModel, aliases: Map<string, string[]>
 			case "symbol": {
 				const uuid = field(n, "uuid") ?? ""
 				const props = children(n, "property").map(p => ({ name: atom(p) ?? "", value: atoms(p)[1] ?? "" }))
-				const value = (k: string) => props.find(p => p.name === k)?.value ?? ""
+				// ${FIELD} in a field resolves against the symbol's own fields, as KiCad shows it
+				const own = new Map(props.map(p => [p.name.toUpperCase(), p.value]))
+				const resolve = (v: string, depth = 0): string =>
+					depth > 4 ? v : v.replace(/\$\{([^}]+)\}/g, (all, k: string) => { const r = own.get(k.toUpperCase()); return r === undefined ? all : resolve(r, depth + 1) })
+				const value = (k: string) => resolve(props.find(p => p.name === k)?.value ?? "")
 				const libId = field(n, "lib_id") ?? ""
 				const skip = new Set(["Reference", "Value", "Footprint", "Description", "ki_description", "ki_keywords", "ki_fp_filters"])
 				const parameters: Parameter[] = props.filter(p => !skip.has(p.name) && p.value)
