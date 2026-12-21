@@ -62,7 +62,7 @@ export function startBoard3d(key: string, readBoard: ReadBoard, side: Side = "pr
 	const progress = { done: 0, total: 0 }
 	const files = readBoard.files
 	const board = readBoard().then(async bytes =>
-		files ? remote.open(bytes, { boardPath: files.boardPath, files: await files.list() }, proxy((path: string) => files.read(path))) : remote.open(bytes),
+		files ? remote.open(bytes, { boardPath: files.boardPath, files: await files.list(), resolved: files.resolved }, proxy((path: string) => files.read(path))) : remote.open(bytes),
 	)
 	const geometry = board.then(() => remote.geometry())
 	const models = board.then(async b => {

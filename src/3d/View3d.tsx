@@ -7,9 +7,10 @@ import type { Parser } from "../parse/parser"
 import { componentSelection, netSelection, pcbNetName, partIndex, partKey, partLabel, pcbComponentIndex, pcbHighlight, selectionSide } from "../pcb/selection"
 import { LAYER_MODES, MODE_NAMES, type LayerMode } from "../pcb/layer-state"
 import type { PcbScene } from "../pcb/scene"
-import { BoardEngine, type CameraState, type CubeFace } from "./engine"
+import { ROTATE_PER_PX, BoardEngine, type CameraState, type CubeFace } from "./engine"
+import { hoverCovers, useView3dOptions } from "./options"
 import { whenIdle } from "../app/idle"
-import { HIDDEN_3D_BY_DEFAULT, ObjectsPanel, type Objects3dState } from "./ObjectsPanel"
+import { ObjectsPanel, type Objects3dState } from "./ObjectsPanel"
 import { ViewCube } from "./ViewCube"
 import { load3d, type Loaded3d } from "./prefetch"
 import type { ReadBoard } from "./board-key"
@@ -36,7 +37,7 @@ const TAG_SPACE = 6 // px kept clear between two labels
 const MAX_NETS = 8 // nets highlighted at once (Shift+double-click adds to the selected one)
 const SNAP_PX = 10 // CSS px: how far the ruler reaches for something to snap to
 
-const defaultObjects = (): Objects3dState => ({ side: null, hiddenKinds: new Set(HIDDEN_3D_BY_DEFAULT) })
+const defaultObjects = (): Objects3dState => ({ side: null, hiddenKinds: new Set(useView3dOptions.getState().hiddenKinds) })
 
 // The 3D tab. It stays mounted once opened (tab switches only hide it), so coming back is instant.
 export function View3d({
@@ -46,6 +47,7 @@ export function View3d({
 	readBoard,
 	variants,
 	name = "board",
+	preloaded,
 }: {
 	parser: Parser
 	active: boolean
@@ -53,6 +55,7 @@ export function View3d({
 	readBoard: ReadBoard
 	variants?: ProjectVariant[]
 	name?: string
+	preloaded?: Loaded3d // a host that loads boards itself: the one to show, at once (no loading screen between two)
 }) {
 	const pane = usePane()
 	const projectData = usePaneData()
@@ -69,16 +72,19 @@ export function View3d({
 	// What was loaded, and for which board: another board (a different project opened) shows the loading
 	// screen until its own load is in, never the last board's.
 	const [loadedFor, setLoadedFor] = useState<{ board: string; value: Loaded3d | null } | undefined>(undefined)
-	const loaded = loadedFor && loadedFor.board === board ? loadedFor.value : undefined
+	const loaded = preloaded ?? (loadedFor && loadedFor.board === board ? loadedFor.value : undefined)
 	const setLoaded = (value: Loaded3d | null) => setLoadedFor({ board, value })
 	const [ready, setReady] = useState<BoardEngine | null>(null)
 	const [objects, setObjects] = useState<Objects3dState>(defaultObjects)
+	const objectsRef = useRef(objects)
+	objectsRef.current = objects
+	const hadBoard = useRef(false)
 	const [progress, setProgress] = useState({ done: 0, total: 0 })
 	const scene = loaded?.scene ?? null
 	// The current layer and the layer mode (Shift+S), as in the PCB view.
 	const [layerView, setLayerView] = useState<{ current: string; mode: LayerMode }>({ current: "TOP", mode: "all" })
 	const [layerNote, setLayerNote] = useState(0)
-	// Net labels: the Shift-hovered pad's net, pinned to the pad; each highlighted net beside its copper,
+	// Net labels: the Shift-hovered copper's net, pinned to that spot; each highlighted net beside its copper,
 	// wherever the view is (see placeTags).
 	const [hoverNet, setHoverNet] = useState<string | null>(null)
 	const hoverTag = useRef<HTMLDivElement>(null)
@@ -169,7 +175,7 @@ export function View3d({
 		if (active) return setBuildFor(loaded)
 		return whenIdle(() => setBuildFor(loaded))
 	}, [loaded, active, buildFor])
-	const build = loaded !== null && buildFor === loaded
+	const build = loaded !== null && (buildFor === loaded || (preloaded !== undefined && active))
 
 	// One engine per board, built with every part in place, its shaders compiled before it is shown.
 	useEffect(() => {
@@ -222,8 +228,11 @@ export function View3d({
 		e.setProjection(useAppStore.getState().view3dProjection)
 		if (shared?.last) e.setView(shared.last.value)
 		else if (saved?.camera) e.setView(saved.camera)
-		setObjects(saved?.objects ?? defaultObjects())
-		if (!saved) savedViews.set(scene, { camera: null, objects: defaultObjects() })
+		// The host's next version of the same board: what is shown stays as it was.
+		const first = saved?.objects ?? (preloaded && hadBoard.current ? objectsRef.current : defaultObjects())
+		hadBoard.current = true
+		setObjects(first)
+		if (!saved) savedViews.set(scene, { camera: null, objects: first })
 		const observer = new ResizeObserver(() => e.resize())
 		observer.observe(el)
 
@@ -243,8 +252,9 @@ export function View3d({
 			}
 			state.select(netSelection(net, state.projectData.status === "ready" ? state.projectData.data.compiled : null))
 		}
-		// Holding Shift over a pad lights up its net. The net under it when Shift goes down stays dark
-		// until the cursor moves onto another one (or off copper and back), as in the PCB view.
+		// Holding Shift over copper (a pad, track or polygon, under the solder mask too) lights up its net
+		// (View3dOptions has other ways). The net under it when Shift goes down stays dark until the cursor
+		// moves onto another one (or off copper and back), as in the PCB view.
 		const glowCache = new Map<string, GeoMesh[]>()
 		let pointer: { x: number; y: number } | null = null
 		let held: { quiet: string | null | undefined; armed: boolean } | null = null
@@ -267,8 +277,10 @@ export function View3d({
 		}
 		const hover = (shift: boolean) => {
 			if (embedded()) return glowTo(null)
-			let net = pointer && shift ? e.netAt(pointer.x, pointer.y, true) : null
-			if (shift && held && !held.armed && pointer) {
+			const o = useView3dOptions.getState()
+			const on = o.hover === "always" || (o.hover === "shift" && shift)
+			let net = pointer && on ? e.netAt(pointer.x, pointer.y, kind => hoverCovers(o, kind)) : null
+			if (o.hover === "shift" && !o.hoverAtOnce && shift && held && !held.armed && pointer) {
 				if (held.quiet === undefined) held.quiet = net
 				if (net === held.quiet) net = null
 				else held.armed = true
@@ -481,7 +493,9 @@ export function View3d({
 		placeTags()
 		return ready.onRender(placeTags)
 	}, [ready, hoverNet, labelled])
+	const several = useEmbed3d(s => s.several)
 	const selectedComponents = useMemo(() => {
+		if (several && !selection) return several.parts
 		if (!scene || !data || !selection) return null
 		if (selection.kind === "pcbComponent") return new Set([selection.index])
 		if (selection.kind === "component") {
@@ -490,7 +504,7 @@ export function View3d({
 		}
 		// A measurement leaves the parts as they are; a net greys them.
 		return selection.kind === "measure" ? null : new Set<number>()
-	}, [scene, data, selection])
+	}, [scene, data, selection, several])
 
 	// The ruler's canvas, redrawn with every frame of the board and whenever a measurement changes: each
 	// measurement made here, the one being made, where the next click would land.
@@ -539,6 +553,7 @@ export function View3d({
 	const embedDesaturate = useEmbed3d(s => s.desaturate)
 	const embedFadedOpacity = useEmbed3d(s => s.fadedOpacity)
 	const embedLeftPans = useEmbed3d(s => s.leftPans)
+	const options = useView3dOptions()
 	const indexOf = useMemo(() => new Map((scene?.components ?? []).map((c, i) => [c.designator, i] as const)), [scene])
 	useEffect(() => {
 		if (!ready) return
@@ -565,14 +580,28 @@ export function View3d({
 		ready.setLooks(idx(embedBoxed), idx(embedFaded), embedDesaturate, embedFadedOpacity)
 	}, [ready, embedBoxed, embedFaded, embedDesaturate, embedFadedOpacity, indexOf])
 	useEffect(() => {
-		if (ready) ready.leftPans = embedLeftPans
-	}, [ready, embedLeftPans])
+		if (!ready) return
+		ready.leftPans = embedLeftPans || options.leftPans
+		ready.rightTurns = options.leftPans
+		ready.rotateSpeed = ROTATE_PER_PX * options.turnSpeed
+		ready.zoomSpeed = options.reverseZoom ? -options.zoomSpeed : options.zoomSpeed
+	}, [ready, embedLeftPans, options])
+	useEffect(() => {
+		if (ready && options.background) ready.setBackground(options.background)
+	}, [ready, options.background])
+	// Other types hidden by the settings: at once, here too.
+	const kindsSet = useRef(options.hiddenKinds)
+	useEffect(() => {
+		if (kindsSet.current === options.hiddenKinds) return
+		kindsSet.current = options.hiddenKinds
+		setObjects(o => ({ ...o, hiddenKinds: new Set(options.hiddenKinds) }))
+	}, [options.hiddenKinds])
 
 	// The selection's copper, as real geometry from the worker: every layer, every hole. A net or one
 	// board object shows over everything; a part's pads stay under its body.
 	useEffect(() => {
 		if (!ready) return
-		const ids = new Set([...(highlight?.objects ?? []), ...extraIds])
+		const ids = new Set([...(highlight?.objects ?? []), ...extraIds, ...(several && !selection ? several.objects : [])])
 		if (ids.size === 0) return ready.setHighlight(null, false)
 		let live = true
 		const overAll = extraIds.length > 0 || (selection !== null && selection.kind !== "component" && selection.kind !== "pcbComponent")
@@ -585,7 +614,7 @@ export function View3d({
 		return () => {
 			live = false
 		}
-	}, [ready, highlight, selection, loaded, extraIds])
+	}, [ready, highlight, selection, loaded, extraIds, several])
 
 	// Framing requests (the inspector's 3D button, a net from the tree): look straight at it, from the
 	// side it is on (a bottom-side part from below); something on both sides, from the side shown.
@@ -692,7 +721,7 @@ export function View3d({
 						{l.net}
 					</div>
 				))}
-			{ready && !embedded && hoverNet && !labelled.some(l => l.net === hoverNet) && (
+			{ready && !embedded && hoverNet && options.hoverName && !labelled.some(l => l.net === hoverNet) && (
 				<div ref={hoverTag} className="view3d-net-tag" role="status" aria-label="Hovered net">
 					{hoverNet}
 				</div>
@@ -711,7 +740,7 @@ export function View3d({
 						setObjects({ ...objects, side })
 					}}
 					onKinds={hiddenKinds => setObjects({ ...objects, hiddenKinds })}
-					onReset={() => setObjects({ ...objects, hiddenKinds: new Set(HIDDEN_3D_BY_DEFAULT) })}
+					onReset={() => setObjects({ ...objects, hiddenKinds: defaultObjects().hiddenKinds })}
 					hiddenParts={hiddenParts}
 					selectedPart={scene && selectedComponents?.size === 1 ? partKey(scene, [...selectedComponents][0]!) : null}
 					partLabel={key => (scene ? partLabel(scene, partIndex(scene, key), data?.compiled ?? null) : key)}

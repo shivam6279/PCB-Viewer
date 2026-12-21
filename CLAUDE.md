@@ -89,6 +89,9 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   ("/Sheet/NAME", "Net-(R1-Pad2)"), bus members joined by name, scope always hierarchical. Checked
   against netlists KiCad itself exports (`tests/corpus/kicad-compile.test.ts`, KiCad demos at
   `D:/Projects/KiCad-demos`, netlists by `kicad-cli sch export netlist` into scratch/kicad-ref).
+- `src/embed/kicad/` + `kicad-view.html`: the 3D view alone, run inside a KiCad build's board editor (WebView2).
+  `host.ts` lists the messages both ways (board and model addresses, place, selection by uuid, keys). Built by
+  `vite.kicad.config.ts` into `dist-kicad`, not part of the site; with `ModelFiles.resolved` no model is downloaded.
 - `src/source/` project sources (folder, dropped entries, zip). `src/model/` hierarchy, project load,
   per-sheet connectivity, project net compile (`compile.ts`). `src/parse/` altiumts wrappers, the parse
   worker (`parse.worker.ts` via Comlink) and `project-data.ts` (sheets + compile + board, built once).

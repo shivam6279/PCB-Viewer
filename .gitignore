@@ -18,3 +18,4 @@ CLAUDE.local.md
 # TypeScript incremental build cache
 *.tsbuildinfo
 dist-embed/
+dist-kicad/

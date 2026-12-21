@@ -5,7 +5,7 @@
 // pads), a via, or a track (looked up in the board's 2D index at the point hit). Renders on demand.
 import * as THREE from "three"
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from "three-mesh-bvh"
-import type { PcbObject, PcbScene } from "../pcb/scene"
+import type { PcbObject, PcbSceneComponent, PcbScene } from "../pcb/scene"
 import { buildIndex, hitsAt, hitTest, netAt, type HitOptions, type PcbIndex } from "../pcb/hit"
 import type { LayerMode } from "../pcb/layer-state"
 import type { MeasureMode, MeasurePoint, SnapKind, SnapTarget, Vec3 } from "../measure/measure"
@@ -44,7 +44,7 @@ const BOX_EDGES: [number, number][] = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [
 
 const TAN = Math.tan((FOV * Math.PI) / 360) // half the view height per mm of distance
 // Radians per CSS px of drag.
-const ROTATE_PER_PX = (0.4 * Math.PI) / 180
+export const ROTATE_PER_PX = (0.4 * Math.PI) / 180
 const FIT_FILL = 0.83 // the fitted board's share of the view height
 const CLICK_SLOP = 4
 const FLIP_MS = 350 // F: the board turning over
@@ -115,6 +115,8 @@ interface Glow {
 	materials: { copper: THREE.MeshPhongMaterial; farCopper: THREE.MeshPhongMaterial; line: THREE.LineBasicMaterial; farLine: THREE.LineBasicMaterial }
 	level: number
 }
+const EDGE_ON = 0.2 // |z| of the view direction below this: the board is seen from its edge
+
 export class BoardEngine {
 	readonly renderer: THREE.WebGLRenderer
 	readonly frame: BoardFrame
@@ -150,6 +152,8 @@ export class BoardEngine {
 	private glowTarget: string | null = null
 	private glowFrame = 0
 	rotateSpeed = ROTATE_PER_PX
+	rightTurns = false // a right drag turns instead of panning (with Shift the other way round)
+	zoomSpeed = 1 // of the wheel; negative: reversed
 	leftPans = false // a left drag pans instead of turning (a flat view that stays flat; the right button pans as ever)
 	private tints = new Map<number, { color: Rgb; opacity: number }>() // parts drawn in one flat colour (component index)
 	private boxed = new Set<number>() // parts drawn as a light box round their bodies, the bodies invisible but picked
@@ -726,6 +730,38 @@ export class BoardEngine {
 		return { offset: this.view.offset.clone(), quaternion: this.view.quaternion.clone(), distance: this.view.distance }
 	}
 
+	// What a flat drawing of the board would show in this place: the board point in the middle of the screen
+	// (mils) and how large the board is there (CSS px per mm). A host's own 2D view carries on from it.
+	getPlace(): { x: number; y: number; pxPerMm: number } {
+		const back = new THREE.Vector3(0, 0, 1).applyQuaternion(this.view.quaternion)
+		const p = this.rotationPivot()
+		const up = (this.placeZ(back) - p.z) / (Math.abs(back.z) < EDGE_ON ? 1 : back.z) // from the mid-plane to that face, along the view
+		p.addScaledVector(back, up)
+		const depth = this.projection === "orthographic" ? Math.abs(this.view.distance) : Math.max(this.pivotDepth() - up, 0.01)
+		return { x: p.x / MM + this.frame.cx, y: p.y / MM + this.frame.cy, pxPerMm: (this.canvas.clientHeight || 1) / (2 * TAN * depth) }
+	}
+
+	// The height a place is measured at: the face looked at; seen (nearly) edge-on, the mid-plane.
+	private placeZ(back: THREE.Vector3) {
+		return Math.abs(back.z) < EDGE_ON ? this.centre.z : back.z > 0 ? 0 : -this.frame.thickness
+	}
+
+	// That board point in the middle, that large, seen as the view is turned now or (side) straight at a side.
+	setPlace(place: { x: number; y: number; pxPerMm: number }, side: "top" | "bottom" | null) {
+		const quaternion = side ? sideQuaternion(side) : this.view.quaternion.clone()
+		const back = new THREE.Vector3(0, 0, 1).applyQuaternion(quaternion)
+		const point = new THREE.Vector3((place.x - this.frame.cx) * MM, (place.y - this.frame.cy) * MM, this.placeZ(back))
+		const depth = (this.canvas.clientHeight || 1) / (2 * TAN * Math.max(place.pxPerMm, 1e-6))
+		const distance = this.projection === "orthographic" ? depth : depth + point.clone().sub(this.centre).dot(back)
+		this.setView({ quaternion, distance, offset: this.offsetOf(point, quaternion) })
+	}
+
+	// Straight at the side being looked at, turned by `turn` degrees in its plane, the point in the middle kept.
+	showFlat(turn: number) {
+		const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (turn * Math.PI) / 180)
+		this.turnTo(q.multiply(sideQuaternion(this.facing())))
+	}
+
 	// The camera drawing the view (test hook too).
 	get camera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
 		return this.projection === "perspective" ? this.perspective : this.orthographic
@@ -1037,11 +1073,11 @@ export class BoardEngine {
 
 	private bindMouse() {
 		const el = this.canvas
-		let drag: { button: number; x: number; y: number; startX: number; startY: number; moved: boolean; pivot: THREE.Vector3 | null } | null = null
+		let drag: { button: number; x: number; y: number; startX: number; startY: number; moved: boolean; turns: boolean; pivot: THREE.Vector3 } | null = null
 		const down = (e: PointerEvent) => {
 			this.stopTurn()
 			el.setPointerCapture(e.pointerId)
-			drag = { button: e.button, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: false, pivot: e.button === 0 && !this.leftPans ? this.rotationPivot() : null }
+			drag = { button: e.button, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: false, turns: (e.button === 0 && !this.leftPans) || (e.button === 2 && e.shiftKey !== this.rightTurns), pivot: this.rotationPivot() }
 		}
 		const move = (e: PointerEvent) => {
 			this.pointer = { x: e.clientX, y: e.clientY }
@@ -1051,7 +1087,7 @@ export class BoardEngine {
 			drag.y = e.clientY
 			if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < CLICK_SLOP) return
 			drag.moved = true
-			if (drag.button === 0 && !this.leftPans) this.rotate(dx, dy, drag.pivot ?? undefined)
+			if (drag.turns) this.rotate(dx, dy, drag.pivot)
 			else this.pan(dx, dy)
 		}
 		const up = (e: PointerEvent) => {
@@ -1066,7 +1102,7 @@ export class BoardEngine {
 			if (e.ctrlKey && e.shiftKey) return this.events.layerWheel?.(e)
 			this.stopTurn()
 			const px = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY
-			this.zoomAt(e.clientX, e.clientY, Math.exp(px * 0.002))
+			this.zoomAt(e.clientX, e.clientY, Math.exp(px * 0.002 * this.zoomSpeed))
 		}
 		const menu = (e: Event) => e.preventDefault()
 		const leave = () => (this.pointer = null)
@@ -1215,19 +1251,21 @@ export class BoardEngine {
 			if (o.component !== null && this.layerView.mode === "all") return this.scene.components[o.component]?.side === side
 			return o.layer === layer
 		}
-		return { tolerance: 1, isShown: shown, current: this.copperOrder.includes(layer) ? layer : side === "top" ? "TOP" : "BOTTOM", side }
+		// A part's area counts on its own side only: its through-hole pads reach the other side, its body does not.
+		const isPartShown = (o: PcbObject, part: PcbSceneComponent) => shown(o) && (this.layerView.mode !== "all" || part.side === side)
+		return { tolerance: 1, isShown: shown, isPartShown, current: this.copperOrder.includes(layer) ? layer : side === "top" ? "TOP" : "BOTTOM", side }
 	}
 
-	// The net of the copper under a screen point, looking past the parts to the pads under them.
-	// padsOnly: only a pad's (Shift-hover).
-	netAt(clientX: number, clientY: number, padsOnly = false): string | null {
+	// The net of the copper under a screen point (pad, track, polygon), looking past the parts and the solder mask.
+	// covers: which kinds count; topmost copper of another kind gives none.
+	netAt(clientX: number, clientY: number, covers?: (kind: string) => boolean): string | null {
 		const at = this.boardAt(clientX, clientY, false)
 		if (!at) return null
 		const opts = { ...this.hitOptions(at), isPartShown: () => false }
-		if (!padsOnly) return netAt(this.index, at.x, at.y, opts)
+		if (!covers) return netAt(this.index, at.x, at.y, opts)
 		for (const h of hitsAt(this.index, at.x, at.y, opts)) {
 			const o = h.kind === "object" ? this.scene.objects[h.id]! : null
-			if (o?.kind === "pad") return o.net ?? null
+			if (o?.net) return covers(o.kind) ? o.net : null
 		}
 		return null
 	}

@@ -292,6 +292,8 @@ function netOf(ctx: Ctx, n: SNode): string | null {
 	return name ? labelName(name) : null
 }
 
+const uuidOf = (n: SNode) => field(n, "uuid") ?? field(n, "tstamp")
+
 export function kicadScene(root: SNode): PcbScene {
 	const layers = boardLayers(root)
 	const netNames = new Map<string, string>()
@@ -327,14 +329,14 @@ export function kicadScene(root: SNode): PcbScene {
 			const g = graphic(n, null)
 			if (!g) continue
 			if (layer === "Edge.Cuts") edges.push(g)
-			add({ ...g, layer: layerKey(layer), net: netOf(ctx, n), component: null })
+			add({ ...g, layer: layerKey(layer), net: netOf(ctx, n), component: null, uuid: uuidOf(n) })
 		} else if (n.name === "gr_text" || n.name === "gr_text_box") {
 			if (isHidden(n)) continue
 			const layer = field(n, "layer") ?? ""
 			const text = atom(n) ?? ""
 			const at = child(n, "at") ?? child(n, "start")
 			const [x, y] = xf(null, num(at, 0), num(at, 1))
-			add({ kind: "text", layer: layerKey(layer), net: null, component: null, prims: layoutStrokeText(text, x, y, textLayout(n, num(at, 2))), at: [x, y] })
+			add({ kind: "text", layer: layerKey(layer), net: null, component: null, prims: layoutStrokeText(text, x, y, textLayout(n, num(at, 2))), at: [x, y], uuid: uuidOf(n) })
 		}
 	}
 
@@ -343,15 +345,15 @@ export function kicadScene(root: SNode): PcbScene {
 		const [x1, y1] = xf(null, ...xy(child(n, "start")))
 		const [x2, y2] = xf(null, ...xy(child(n, "end")))
 		const w = num(child(n, "width")) * K
-		add({ kind: "track", layer: layerKey(field(n, "layer") ?? ""), net: netOf(ctx, n), component: null, prims: [{ t: "seg", x1, y1, x2, y2, w }], at: [x1, y1], width: w, length: Math.hypot(x2 - x1, y2 - y1) })
+		add({ kind: "track", layer: layerKey(field(n, "layer") ?? ""), net: netOf(ctx, n), component: null, prims: [{ t: "seg", x1, y1, x2, y2, w }], at: [x1, y1], width: w, length: Math.hypot(x2 - x1, y2 - y1), uuid: uuidOf(n) })
 	}
 	for (const n of children(root, "arc")) {
 		const s = xf(null, ...xy(child(n, "start"))), m = xf(null, ...xy(child(n, "mid"))), e = xf(null, ...xy(child(n, "end")))
 		const w = num(child(n, "width")) * K
 		const arc = arcThrough(...s, ...m, ...e)
 		const layer = layerKey(field(n, "layer") ?? "")
-		if (!arc) add({ kind: "track", layer, net: netOf(ctx, n), component: null, prims: [{ t: "seg", x1: s[0], y1: s[1], x2: e[0], y2: e[1], w }], at: s, width: w, length: Math.hypot(e[0] - s[0], e[1] - s[1]) })
-		else add({ kind: "arc", layer, net: netOf(ctx, n), component: null, prims: [{ t: "arc", x: arc.cx, y: arc.cy, r: arc.r, a0: arc.a0, a1: arc.a1, w }], at: [arc.cx, arc.cy], width: w, length: (arc.r * (arc.a1 - arc.a0) * Math.PI) / 180 })
+		if (!arc) add({ kind: "track", layer, net: netOf(ctx, n), component: null, prims: [{ t: "seg", x1: s[0], y1: s[1], x2: e[0], y2: e[1], w }], at: s, width: w, length: Math.hypot(e[0] - s[0], e[1] - s[1]), uuid: uuidOf(n) })
+		else add({ kind: "arc", layer, net: netOf(ctx, n), component: null, prims: [{ t: "arc", x: arc.cx, y: arc.cy, r: arc.r, a0: arc.a0, a1: arc.a1, w }], at: [arc.cx, arc.cy], width: w, length: (arc.r * (arc.a1 - arc.a0) * Math.PI) / 180, uuid: uuidOf(n) })
 	}
 	const tented = viaTenting(setup)
 	for (const n of children(root, "via")) {
@@ -366,7 +368,7 @@ export function kicadScene(root: SNode): PcbScene {
 			return o ? atom(o) === "yes" : tented[side]
 		}
 		add({
-			kind: "via", layer: "MULTILAYER", span, net: netOf(ctx, n), component: null,
+			kind: "via", layer: "MULTILAYER", span, net: netOf(ctx, n), component: null, uuid: uuidOf(n),
 			prims: [{ t: "circle", x, y, r: dia / 2 }], holes: [{ t: "circle", x, y, r: hole / 2 }], at: [x, y], width: dia,
 			pad: { name: "", plated: true, smd: false, holeSize: hole, shape: "Round", sizeX: dia, sizeY: dia, rotation: 0 },
 			mask: { top: tent("front") ? null : 0, bottom: tent("back") ? null : 0 },
@@ -390,6 +392,7 @@ export function kicadScene(root: SNode): PcbScene {
 		components.push({
 			designator: reference,
 			logicalDesignator: reference,
+			uuid: uuidOf(fp),
 			// "/<sheet uuid>/<symbol uuid>": the compile's source path is the same, "\\"-joined.
 			sourceUniqueId: (field(fp, "path") ?? "").replaceAll("/", "\\"),
 			footprint: footprintName(atom(fp) ?? ""),
@@ -458,7 +461,7 @@ export function kicadScene(root: SNode): PcbScene {
 		for (const fpoly of children(n, "filled_polygon")) {
 			const ring = polyRing(child(fpoly, "pts"), null)
 			if (ring.length < 6) continue
-			add({ kind: "region", layer: layerKey(field(fpoly, "layer") ?? field(n, "layer") ?? ""), net, component, prims: [{ t: "poly", rings: [ring] }], at: [ring[0]!, ring[1]!], pour: true })
+			add({ kind: "region", layer: layerKey(field(fpoly, "layer") ?? field(n, "layer") ?? ""), net, component, prims: [{ t: "poly", rings: [ring] }], at: [ring[0]!, ring[1]!], pour: true, uuid: uuidOf(n) })
 		}
 	}
 
@@ -510,6 +513,7 @@ export function kicadScene(root: SNode): PcbScene {
 			span: through && copper.length ? [layerKey(copper[0]!), layerKey(copper[copper.length - 1]!)] : undefined,
 			net: netOf(ctx, n),
 			component,
+			uuid: uuidOf(n),
 			prims,
 			holes,
 			at: [x, y],

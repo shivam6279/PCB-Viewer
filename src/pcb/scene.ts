@@ -49,11 +49,13 @@ export interface PcbObject {
 	paste?: { top: number | null; bottom: number | null }
 	width?: number // track / arc width, mils
 	length?: number // track / arc length, mils
+	uuid?: string // KiCad: the board item's id (a zone's filled pieces share theirs)
 }
 
 export interface PcbSceneComponent {
 	designator: string // physical (TVS1_CAN1): see physicalDesignators
 	logicalDesignator: string // as on the schematic sheet (TVS1)
+	uuid?: string // KiCad: the footprint's id
 	sourceUniqueId: string
 	footprint: string
 	footprintDescription: string
