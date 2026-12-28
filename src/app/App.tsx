@@ -7,7 +7,6 @@ import { useAppStore } from "./store"
 import { Home } from "./Home"
 import { ProjectPicker } from "./ProjectPicker"
 import { Viewer } from "./Viewer"
-import { IndexNotice } from "./IndexNotice"
 import { devOpen } from "./dev-open"
 
 export default function App() {
@@ -47,7 +46,6 @@ export default function App() {
 				{(kind === "viewer" || hasParked) && <Viewer />}
 			</div>
 			{front}
-			<IndexNotice />
 		</>
 	)
 }

@@ -392,7 +392,7 @@ function Welcome(props: { owner: string; projectCount: number | null; dragging: 
 					{props.projectCount} {props.projectCount === 1 ? "project" : "projects"} on GitHub — pick one on the left to see its history.
 				</p>
 			)}
-			<p className="welcome-legal dim">An independent viewer for Altium Designer files. Not affiliated with or endorsed by Altium Limited.</p>
+			<p className="welcome-legal dim">An independent viewer for Altium Designer and KiCad files. Not affiliated with or endorsed by Altium Limited or the KiCad project.</p>
 		</div>
 	)
 }

@@ -30,7 +30,8 @@ export interface GeoMesh {
 	positions: Float32Array
 	normals: Float32Array
 	index: Uint32Array
-	edges?: Float32Array // highlight copper: its outline on both faces, as line segments (x, y, z pairs)
+	exposed?: boolean // highlight copper: only what the solder mask leaves open on an outer layer, its outer face
+	edges?: Float32Array // highlight copper: its outline on both faces (exposed: the outer one), as line segments (x, y, z pairs)
 }
 
 export interface BoardGeometry {
@@ -235,6 +236,19 @@ class MeshBuilder {
 			}
 		}
 		visit(tree)
+	}
+
+	// Both faces of a slab: triangulated once, the lower face the upper one turned over.
+	caps(tree: PolyTree64, top: number, bottom: number) {
+		const v0 = this.positions.length / 3, i0 = this.index.length
+		this.cap(tree, top, true)
+		const v1 = this.positions.length / 3, i1 = this.index.length
+		for (let v = v0; v < v1; v++) {
+			this.positions.push(this.positions[v * 3]!, this.positions[v * 3 + 1]!, bottom)
+			this.normals.push(0, 0, -1)
+		}
+		const d = v1 - v0
+		for (let i = i0; i < i1; i += 3) this.index.push(this.index[i]! + d, this.index[i + 2]! + d, this.index[i + 1]! + d)
 	}
 
 	// earcut bridges holes in quadratic time: a board face with thousands of drills (LedFlex: 3321)
@@ -526,15 +540,89 @@ function onCuts(cuts: Paths64): (a: ClipperNs.IntPoint, b: ClipperNs.IntPoint) =
 	}
 }
 
-function copperTree(ctx: Context, objects: PcbObject[], layerIndex: number, drills: Drill[]): CopperTrees | null {
+// The drills through each copper layer, as cut out of it, kept per board: every selection cuts them again.
+interface LayerCuts {
+	cuts: { path: Path64; box: Box }[] // by their left edge
+	widest: number
+	inDrill: CopperTrees["inDrill"]
+}
+type Box = [number, number, number, number]
+const boardCuts = new WeakMap<PcbScene, { drills: Drill[]; layers: Map<number, LayerCuts>; openings: Map<string, Paths64> }>()
+
+function boxOf(path: Path64): Box {
+	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+	for (const q of path) (x0 = Math.min(x0, q.X)), (y0 = Math.min(y0, q.Y)), (x1 = Math.max(x1, q.X)), (y1 = Math.max(y1, q.Y))
+	return [x0, y0, x1, y1]
+}
+
+function cutsOf(ctx: Context) {
+	let known = boardCuts.get(ctx.scene)
+	if (!known) boardCuts.set(ctx.scene, (known = { drills: drillsOf(ctx), layers: new Map(), openings: new Map() }))
+	return known
+}
+
+function layerCuts(ctx: Context, layerIndex: number): LayerCuts {
+	const { drills, layers } = cutsOf(ctx)
+	let known = layers.get(layerIndex)
+	if (!known) {
+		const inner = layerIndex > 0 && layerIndex < ctx.copper.length - 1
+		const paths = drills.filter(d => d.from <= layerIndex && d.to >= layerIndex).map(d => (inner ? d.coarse : d.path))
+		const cuts = paths.map(path => ({ path, box: boxOf(path) })).sort((a, b) => a.box[0] - b.box[0])
+		known = { cuts, widest: cuts.reduce((w, c) => Math.max(w, c.box[2] - c.box[0]), 0), inDrill: onCuts(paths) }
+		layers.set(layerIndex, known)
+	}
+	return known
+}
+
+// A solder mask's openings, kept per board too; null: no mask on that side.
+function openingsOf(ctx: Context, side: "top" | "bottom"): Paths64 | null {
+	const key = side === "top" ? "TOPSOLDER" : "BOTTOMSOLDER"
+	if (!ctx.board.stack.some(l => l.kind === "mask" && l.key === key)) return null
+	const { drills, openings } = cutsOf(ctx)
+	let known = openings.get(side)
+	if (!known) openings.set(side, (known = maskOpenings(ctx, side, key, drills)))
+	return known
+}
+
+// Objects' copper on an outer layer that the solder mask leaves open: its outer face alone.
+function exposedMesh(ctx: Context, objects: PcbObject[], layerIndex: number, side: "top" | "bottom"): GeoMesh | null {
+	const paths = ([] as Paths64)
+	for (const o of objects) for (const p of o.prims) primPaths(p, paths)
+	const openings = openingsOf(ctx, side)
+	const open = openings ? run(ClipperLib.ClipType.ctIntersection, union(paths), openings) : union(paths)
+	if (!open.length) return null
+	const layer = ctx.copper[layerIndex]!
+	const m = new MeshBuilder(ctx.cx, ctx.cy)
+	const tree = difference(open, cutsNear(layerCuts(ctx, layerIndex), open)), z = ctx.z(side === "top" ? layer.top : layer.bottom)
+	m.cap(tree, z, side === "top")
+	return m.empty ? null : { ...m.mesh("copper", layer.key, "", { exposed: true }), edges: outlineEdges(ctx, tree, [z]) }
+}
+
+// The cuts whose boxes meet one of the paths' boxes: the only ones that can cut them.
+function cutsNear({ cuts, widest }: LayerCuts, paths: Paths64): Paths64 {
+	const near = new Set<number>()
+	for (const path of paths) {
+		const [x0, y0, x1, y1] = boxOf(path)
+		let lo = 0, hi = cuts.length
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1
+			if (cuts[mid]!.box[0] < x0 - widest) lo = mid + 1
+			else hi = mid
+		}
+		for (let i = lo; i < cuts.length && cuts[i]!.box[0] <= x1; i++) {
+			const b = cuts[i]!.box
+			if (b[2] >= x0 && b[1] <= y1 && b[3] >= y0) near.add(i)
+		}
+	}
+	return [...near].map(i => cuts[i]!.path)
+}
+
+function copperTree(ctx: Context, objects: PcbObject[], layerIndex: number): CopperTrees | null {
 	const paths = ([] as Paths64)
 	for (const o of objects) for (const p of o.prims) primPaths(p, paths)
 	if (paths.length === 0) return null
-	const through = drills.filter(d => d.from <= layerIndex && d.to >= layerIndex)
-	const merged = union(paths)
-	const inner = layerIndex > 0 && layerIndex < ctx.copper.length - 1
-	const cuts = inner ? through.map(d => d.coarse) : pathsOf(through)
-	return { drilled: difference(merged, cuts), inDrill: onCuts(cuts) }
+	const cuts = layerCuts(ctx, layerIndex)
+	return { drilled: difference(union(paths), cutsNear(cuts, paths)), inDrill: cuts.inDrill }
 }
 
 // Copper as a solid slab of its stackup thickness, on every layer: both faces and its edges, so it has
@@ -543,8 +631,7 @@ function copperTree(ctx: Context, objects: PcbObject[], layerIndex: number, dril
 function copperMesh(ctx: Context, trees: CopperTrees, layer: StackLayer, kind: string): GeoMesh | null {
 	const m = new MeshBuilder(ctx.cx, ctx.cy)
 	const z0 = ctx.z(layer.top), z1 = ctx.z(layer.bottom)
-	m.cap(trees.drilled, z0, true)
-	m.cap(trees.drilled, z1, false)
+	m.caps(trees.drilled, z0, z1)
 	m.walls(trees.drilled, z0, z1, false, trees.inDrill)
 	return m.empty ? null : m.mesh("copper", layer.key, kind)
 }
@@ -552,7 +639,7 @@ function copperMesh(ctx: Context, trees: CopperTrees, layer: StackLayer, kind: s
 export function buildBoardGeometry(scene: PcbScene, board: Board3d): BoardGeometry {
 	const ctx = context(scene, board)
 	const meshes: GeoMesh[] = []
-	const drills = drillsOf(ctx)
+	const { drills } = cutsOf(ctx)
 	const outline = boardOutline(ctx)
 
 	// Copper, per layer and object type.
@@ -567,7 +654,7 @@ export function buildBoardGeometry(scene: PcbScene, board: Board3d): BoardGeomet
 		}
 		const inner = li > 0 && li < ctx.copper.length - 1
 		for (const [kind, objects] of byKind) {
-			const tree = withTolerance(inner ? INNER_TOLERANCE : CURVE_TOLERANCE, () => copperTree(ctx, objects, li, drills))
+			const tree = withTolerance(inner ? INNER_TOLERANCE : CURVE_TOLERANCE, () => copperTree(ctx, objects, li))
 			const mesh = tree && copperMesh(ctx, tree, layer, kind)
 			if (mesh) meshes.push(mesh)
 		}
@@ -606,7 +693,7 @@ export function buildBoardGeometry(scene: PcbScene, board: Board3d): BoardGeomet
 		const layer = board.stack.find(l => l.kind === "mask" && l.key === (side === "top" ? "TOPSOLDER" : "BOTTOMSOLDER"))
 		const copperLayer = side === "top" ? board.stack[first]! : board.stack[last]!
 		if (!layer) continue
-		const tree = difference(outline, maskOpenings(ctx, side, layer.key, drills))
+		const tree = difference(outline, openingsOf(ctx, side)!)
 		const m = new MeshBuilder(ctx.cx, ctx.cy)
 		// The mask fills from its surface down to the dielectric, around the outer copper.
 		const surface = side === "top" ? ctx.z(layer.top) : ctx.z(layer.bottom)
@@ -681,20 +768,25 @@ function outlineEdges(ctx: Context, tree: PolyTree64, zs: number[]): Float32Arra
 }
 
 // The copper of some objects (a net, a part's pads, one via…) on every layer they are on, with the
-// drills cut out, plus the barrels of their own plated holes: drawn in the highlight colour.
+// drills cut out, plus the barrels of their own plated holes: drawn in the highlight colour. And once
+// more, on its own, what of it the solder mask leaves open (exposed).
 export function buildHighlightGeometry(scene: PcbScene, board: Board3d, ids: number[]): GeoMesh[] {
 	const ctx = context(scene, board)
-	const drills = drillsOf(ctx)
 	const objects = ids.map(i => scene.objects[i]).filter((o): o is PcbObject => o !== undefined)
 	const meshes: GeoMesh[] = []
 	ctx.copper.forEach((layer, li) => {
 		const on = objects.filter(o => layersOf(ctx, o).includes(layer.key))
 		if (!on.length) return
-		const tree = copperTree(ctx, on, li, drills)
+		const tree = copperTree(ctx, on, li)
 		const mesh = tree && copperMesh(ctx, tree, layer, "")
 		if (!mesh) return
 		mesh.edges = outlineEdges(ctx, tree.drilled, [ctx.z(layer.top), ctx.z(layer.bottom)])
 		meshes.push(mesh)
+		for (const side of ["top", "bottom"] as const) {
+			if (li !== (side === "top" ? 0 : ctx.copper.length - 1)) continue
+			const open = exposedMesh(ctx, on, li, side)
+			if (open) meshes.push(open)
+		}
 	})
 	const own = new Set(objects)
 	const ownDrills: Drill[] = []

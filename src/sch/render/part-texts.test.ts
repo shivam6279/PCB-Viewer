@@ -27,7 +27,7 @@ test("a single-part component's designator has no letter", () => {
 	expect(svg).not.toContain("data-suffix")
 })
 
-test("a pin's parameters are not drawn (Altium does not show them)", () => {
+test("a pin's parameters are not drawn", () => {
 	const svg = render(2, 1)
 	expect(svg).not.toMatch(/>GND</)
 })

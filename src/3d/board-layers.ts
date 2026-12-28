@@ -18,6 +18,11 @@ export interface BoardLayers {
 // slabs of their own thickness, muted by the resin in front of them.
 const EDGE_OPACITY = 0.6
 
+// Where the solder mask shows it leaves this in the stencil buffer: copper shown in place tells by it
+// what is covered and what is exposed (buildHighlight). The silkscreen its own: no copper is drawn on it.
+const MASKED = 1
+export const SILK = 2
+
 export function geometryOf(m: GeoMesh): THREE.BufferGeometry {
 	const g = new THREE.BufferGeometry()
 	g.setAttribute("position", new THREE.BufferAttribute(m.positions, 3))
@@ -46,11 +51,12 @@ export function buildBoardLayers(meshes: GeoMesh[], c: Board3dColors, dimmer: Di
 	// and what the translucent mask tints everywhere else.
 	const surfaceTop = phong(c.core)
 	const surfaceBottom = phong(c.core)
-	const mask = (color: Rgb, opacity: number) => phong(color, { transparent: true, opacity, depthWrite: false })
+	const mask = (color: Rgb, opacity: number) => phong(color, { transparent: true, opacity, depthWrite: false, stencilWrite: true, stencilRef: MASKED, stencilZPass: THREE.ReplaceStencilOp })
 	const maskTop = mask(c.topMask, c.topMaskOpacity)
 	const maskBottom = mask(c.bottomMask, c.bottomMaskOpacity)
-	const silkTop = phong(c.topSilk)
-	const silkBottom = phong(c.bottomSilk)
+	const onSilk = { stencilWrite: true, stencilRef: SILK, stencilZPass: THREE.ReplaceStencilOp }
+	const silkTop = phong(c.topSilk, onSilk)
+	const silkBottom = phong(c.bottomSilk, onSilk)
 	// Colour on the board's own face (the STEP export's painted pads and board colour): opaque, pulled
 	// forward over the face it lies on.
 	const paint = (color: Rgb) => phong(color, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 })
@@ -121,10 +127,15 @@ function barrelShade(g: THREE.BufferGeometry) {
 	g.setAttribute("color", new THREE.BufferAttribute(colors, 3))
 }
 
+export const COVERED = "covered" // the material of copper under the mask
+
 // A selection's copper (buildHighlightGeometry) in the copper colour, never dimmed. A net or a single
 // object goes in the engine's overlay pass (over everything, see BoardEngine.overlay); a part's own
-// pads are drawn in the scene after the mask, under the part's body.
-export function buildHighlight(meshes: GeoMesh[], c: Board3dColors, overAll: boolean): THREE.Group {
+// pads, and a net shown in place, are drawn in the scene after the mask, under the parts' bodies.
+// covered: a net shown where its copper is, on a board that is not greyed: exposed copper in full, under
+// the solder mask at this strength (0..1), the mask showing through.
+export function buildHighlight(meshes: GeoMesh[], c: Board3dColors, overAll: boolean, covered: number | null = null): THREE.Group {
+	const inPlace = covered !== null
 	const material = new THREE.MeshPhongMaterial({
 		color: srgb(c.copper),
 		specular: 0x000000,
@@ -135,15 +146,35 @@ export function buildHighlight(meshes: GeoMesh[], c: Board3dColors, overAll: boo
 		// In the scene the pads sit on the board's own copper: pulled forward. The overlay pass has a
 		// depth buffer of its own, where an offset only made steep barrel walls poke through the faces.
 		polygonOffset: !overAll,
-		polygonOffsetFactor: -2,
-		polygonOffsetUnits: -2,
+		// (In place, a fixed step only: a hole's steep wall would come through the parts and the board.)
+		polygonOffsetFactor: inPlace ? 0 : -2,
+		polygonOffsetUnits: inPlace ? -8 : -2,
 	})
+	const materials = [material]
+	if (inPlace) {
+		// Front faces only, writing depth: see-through copper must not blend with its own far side.
+		const under = material.clone()
+		under.side = THREE.FrontSide
+		under.depthWrite = true
+		under.opacity = covered
+		under.name = COVERED
+		for (const [m, ref] of [[material, 0], [under, MASKED]] as const) {
+			m.stencilWrite = true // (three.js tests the stencil only with this on; nothing is written)
+			m.stencilRef = ref
+			m.stencilFunc = THREE.EqualStencilFunc
+		}
+		materials.push(under)
+	}
 	const group = new THREE.Group()
 	for (const m of meshes) {
-		const mesh = new THREE.Mesh(geometryOf(m), material)
-		mesh.renderOrder = 10
-		mesh.raycast = () => {}
-		group.add(mesh)
+		const geometry = geometryOf(m)
+		for (const mat of materials) {
+			const mesh = new THREE.Mesh(geometry, mat)
+			mesh.renderOrder = 10
+			mesh.userData = { role: m.role, layer: m.layer }
+			mesh.raycast = () => {}
+			group.add(mesh)
+		}
 	}
 	return group
 }

@@ -140,13 +140,26 @@ export function KicadView() {
 				const p = engine()?.getPlace()
 				const place: Place | null = p ? { x: p.x * MM, y: -p.y * MM, pxPerMm: p.pxPerMm * ratio() } : null
 				post({ type: "place", seq: m.seq, place })
+			} else if (m.type === "moved") {
+				if (!m.ok) engine()?.putBack()
 			} else if (m.type === "select") {
 				hostSelection.current = { uuids: m.uuids, net: m.net }
 				applySelection()
 			}
 		})
+		// A part dragged or turned here: the editor moves the footprint (one Ctrl+Z) and sends the board anew.
+		useEmbed3d.setState({
+			onPartMoved: (component, dx, dy, turn) => {
+				const uuid = shownRef.current?.loaded.scene.components[component]?.uuid
+				if (!uuid) return engine()?.putBack()
+				post({ type: "move", uuid, dx: Math.round(dx * 25400), dy: Math.round(-dy * 25400), turn })
+			},
+		})
 		post({ type: "ready" })
-		return off
+		return () => {
+			off()
+			useEmbed3d.setState({ onPartMoved: null })
+		}
 	}, [])
 
 	// Perspective / Orthographic chosen here: the editor's setting.
@@ -182,7 +195,11 @@ export function KicadView() {
 			const eng = engine()
 			const store = useAppStore.getState()
 			let done = true
-			if (plain && (e.code === "Digit0" || e.code === "Numpad0")) eng?.showFlat(0)
+			if (plain && e.code === "Space" && eng?.turnPart()) {
+				// (turned: while dragging when it is let go, else now)
+			} else if (plain && e.code === "Escape" && eng?.cancelPartDrag()) {
+				// (back where it was)
+			} else if (plain && (e.code === "Digit0" || e.code === "Numpad0")) eng?.showFlat(0)
 			else if (plain && (e.code === "Digit9" || e.code === "Numpad9")) eng?.showFlat(90)
 			else if (plain && (e.code === "Digit8" || e.code === "Numpad8")) eng?.showIsometric()
 			else if (plain && e.code === "KeyL" && !e.repeat) store.setView3dPanelOpen(!store.view3dPanelOpen)

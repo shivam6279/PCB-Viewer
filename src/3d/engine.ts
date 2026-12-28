@@ -12,7 +12,7 @@ import type { MeasureMode, MeasurePoint, SnapKind, SnapTarget, Vec3 } from "../m
 import { circleAt, snapAt } from "../measure/snap"
 import type { Board3d, Board3dBody, Rgb } from "./board3d"
 import type { BoardGeometry, GeoMesh } from "./board-geometry"
-import { buildBoardLayers, buildHighlight, geometryOf, type BoardLayers } from "./board-layers"
+import { buildBoardLayers, buildHighlight, COVERED, geometryOf, SILK, type BoardLayers } from "./board-layers"
 import { bodyMesh, componentMaterials, fadedMaterial, flatMaterial, missingBody, stepMaterial, type ComponentMaterials } from "./components"
 import { boardFrame, MM, type BoardFrame } from "./frame"
 import { orbit, pivotOf } from "./orbit"
@@ -25,6 +25,7 @@ import { whenIdle } from "../app/idle"
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js"
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js"
 import { ScreenDashMaterial } from "./screen-dash"
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js"
 import { QuarterTurns } from "../app/step-queue"
 
 // Ray tests (zoom towards the cursor, clicks) through a bounding-volume tree per geometry: brute force
@@ -102,13 +103,31 @@ export interface EngineEvents {
 	pick(hit: Pick, clientX: number, clientY: number): void
 	changed?(): void // the camera moved
 	layerWheel?(e: WheelEvent): void // Ctrl+Shift+wheel: steps the current layer (no zoom)
+	// A selected part dragged with the left button and let go, or turned (Space): by this much, board mils (y up)
+	// and degrees counter-clockwise about its origin. It stays drawn there until the board is built anew, or
+	// putBack() (the host would not have it).
+	partMoved?(component: number, dx: number, dy: number, turn: number): void
 }
 
 const BODY_FADE_MS = 250 // the parts' bodies fading out of view or back in
 const GHOST_OPACITY = 0.12 // highlight-current mode: the other layers, see-through
 const GLOW_TAU = 70 // ms: the Shift-hover net glow's fade time constant
 const HIDDEN_SHADE = 0.4 // Shift-hover: copper the board would hide from this side, this much as bright
-const ANCHOR_LIMIT = 400 // points a net's label chooses among (anchorsOf)
+const ANCHOR_LIMIT = 1000 // points a net's labels choose among (anchorsOf), the biggest
+const BORDER_PX = 2 // setBorder's line
+const PROBE_PX = 32 // copperInView: the screen grid's step
+const PROBE_MARGIN = 24 // and how far inside the canvas it starts
+const COVER_SLACK = 0.2 // mm: the board's own layers this close over a point do not cover it (mask, silkscreen)
+
+export interface CopperAnchor {
+	point: THREE.Vector3
+	side: "top" | "bottom" | "both" | "inner"
+	exposed: "top" | "bottom" | null // the side a pad or via is left open by the solder mask on, there
+	id: number // the object
+	size: number // its copper, roughly (square mils)
+	rough: boolean // the middle of an arc or an area: maybe beside its copper
+	half: [number, number] // half its extent round the point (mm; a track's: half its width); 0 for an area
+}
 
 interface Glow {
 	group: THREE.Group
@@ -139,6 +158,9 @@ export class BoardEngine {
 	private readonly dimmer: Dimmer
 	private readonly index: PcbIndex
 	private highlight: THREE.Group | null = null
+	private exposed: THREE.Group | null = null // copper shown in place: what the mask leaves open, through the parts
+	private covered = 1 // see setInPlaceLook
+	private border: LineSegments2[] = [] // see setBorder
 	private hiddenKinds = new Set<string>()
 	// The current layer and how the others show against it (as the PCB view's layer modes).
 	private layerView: { current: string; mode: LayerMode } = { current: "TOP", mode: "all" }
@@ -167,6 +189,11 @@ export class BoardEngine {
 	private view: CameraState
 	private autoFit = true // still on the opening view: re-fitted when the canvas gets its real size
 	private selected: Set<number> | null = null
+	movesParts = false // a selected part can be dragged and turned (events.partMoved)
+	// The part being moved: where the drag started on its face, how far and how much turned, each mesh's own matrix.
+	private partDrag: { component: number; start: THREE.Vector3; dx: number; dy: number; turn: number; meshes: { mesh: THREE.Object3D; matrix: THREE.Matrix4; auto: boolean }[] } | null = null
+	private hidHighlight = false // the selection's outline, hidden while its part is drawn elsewhere
+	private moved: { component: number; meshes: { mesh: THREE.Object3D; matrix: THREE.Matrix4; auto: boolean }[] } | null = null // drawn moved, waiting for the host
 	private notFitted = new Set<number>() // components the shown variant leaves off: no body
 	private hiddenParts = new Set<number>() // components hidden by hand: no body
 	// The STEP export's preview (setExportPreview): its board solids in place of the board's layers, and
@@ -193,7 +220,7 @@ export class BoardEngine {
 		options: { transparent?: boolean } = {}, // no background: a still picture laid over the page
 	) {
 		this.frame = boardFrame(scene, data)
-		this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, alpha: options.transparent ?? false })
+		this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, preserveDrawingBuffer: true, alpha: options.transparent ?? false })
 		this.renderer.setPixelRatio(window.devicePixelRatio)
 		this.renderer.outputColorSpace = THREE.SRGBColorSpace
 		// Every board is drawn on the same flat grey, whatever the board's own 3D workspace colour.
@@ -221,18 +248,77 @@ export class BoardEngine {
 
 	// --- content -------------------------------------------------------------------------------
 
-	// A selection's copper (buildHighlightGeometry), or none.
-	setHighlight(meshes: GeoMesh[] | null, overAll: boolean) {
-		if (this.highlight) {
-			this.highlight.parent?.remove(this.highlight)
-			for (const m of this.highlight.children as THREE.Mesh[]) m.geometry.dispose()
-			;((this.highlight.children[0] as THREE.Mesh | undefined)?.material as THREE.Material | undefined)?.dispose()
-			this.highlight = null
+	// A selection's copper (buildHighlightGeometry), or none. inPlace: a net shown where its copper is
+	// (setInPlaceLook: how strong under the solder mask), its exposed copper through the parts' bodies.
+	setHighlight(meshes: GeoMesh[] | null, overAll: boolean, inPlace = false) {
+		for (const g of [this.highlight, this.exposed]) {
+			if (!g) continue
+			g.parent?.remove(g)
+			for (const m of g.children as THREE.Mesh[]) m.geometry.dispose()
+			for (const m of new Set((g.children as THREE.Mesh[]).map(m => m.material as THREE.Material))) m.dispose()
 		}
+		this.highlight = this.exposed = null
 		if (meshes?.length) {
-			this.highlight = buildHighlight(meshes, this.data.colors, overAll)
+			const open = inPlace ? meshes.filter(m => m.exposed) : []
+			if (open.length) {
+				this.overlay.add((this.exposed = buildHighlight(open, this.data.colors, true)))
+				// Outer faces, each seen from its own side alone: the board hides the other side's.
+				for (const m of this.exposed.children as THREE.Mesh[]) (m.material as THREE.Material).side = THREE.FrontSide
+			}
+			this.highlight = buildHighlight(meshes.filter(m => !m.exposed), this.data.colors, overAll, inPlace ? this.covered : null)
 			;(overAll ? this.overlay : this.world).add(this.highlight)
+			this.showHighlight()
 		}
+		this.requestRender()
+	}
+
+	// A white border round some highlighted copper (buildHighlightGeometry), or none. inPlace: only where that
+	// copper shows, the outer layers' in the scene and the exposed copper's through the parts; else all of it.
+	setBorder(meshes: GeoMesh[] | null, inPlace = false) {
+		for (const b of this.border) {
+			b.parent?.remove(b)
+			b.geometry.dispose()
+			b.material.dispose()
+		}
+		this.border = []
+		for (const m of meshes ?? []) {
+			if (!m.edges?.length || (m.exposed && !inPlace)) continue
+			if (inPlace && m.layer !== "TOP" && m.layer !== "BOTTOM") continue
+			const material = new LineMaterial({ color: 0xffffff, linewidth: BORDER_PX, transparent: true, depthWrite: false })
+			// Over the copper it runs along; in the scene, never on the silkscreen (as the copper itself).
+			material.polygonOffset = true
+			material.polygonOffsetFactor = 0
+			material.polygonOffsetUnits = -16
+			if (inPlace && !m.exposed) {
+				material.stencilWrite = true
+				material.stencilRef = SILK
+				material.stencilFunc = THREE.NotEqualStencilFunc
+			}
+			const lines = new LineSegments2(new LineSegmentsGeometry().setPositions(m.edges), material)
+			lines.renderOrder = 12
+			lines.raycast = () => {}
+			lines.userData = { role: "copper", layer: m.layer, exposed: m.exposed === true }
+			;(inPlace && !m.exposed ? this.world : this.overlay).add(lines)
+			this.border.push(lines)
+		}
+		this.requestRender()
+	}
+
+	// Each frame: sized to the canvas; the exposed copper's only on the side looked at, a layer mode's on its layer.
+	private paintBorder() {
+		const near = this.facing() === "top" ? "TOP" : "BOTTOM"
+		for (const b of this.border) {
+			b.material.resolution.set(this.canvas.clientWidth, this.canvas.clientHeight)
+			b.visible = b.userData.exposed ? b.userData.layer === near : b.parent === this.world || this.layerView.mode === "all" || this.onCurrent(b)
+		}
+	}
+
+	// Copper shown in place: how strong it is under the solder mask, and how much colour everything else
+	// loses, at the same brightness (each 0..1).
+	setInPlaceLook(covered: number, mute: number) {
+		this.covered = covered
+		this.dimmer.mute.value = mute
+		for (const m of (this.highlight?.children ?? []) as THREE.Mesh[]) if ((m.material as THREE.Material).name === COVERED) (m.material as THREE.Material).opacity = covered
 		this.requestRender()
 	}
 
@@ -295,8 +381,15 @@ export class BoardEngine {
 		return role === "barrel" ? this.copperOrder.includes(this.layerView.current) : layer === this.layerView.current
 	}
 
+	// With a layer mode on, a net / object highlight shows on the current layer only.
+	private showHighlight() {
+		if (this.highlight?.parent !== this.overlay) return
+		for (const m of this.highlight.children) m.visible = this.layerView.mode === "all" || this.onCurrent(m)
+	}
+
 	private showBoard() {
 		const { mode } = this.layerView
+		this.showHighlight()
 		for (const m of this.board.meshes) {
 			const kind = m.userData.kind as string
 			const on = mode === "all" || this.onCurrent(m)
@@ -335,6 +428,7 @@ export class BoardEngine {
 			const materials = { copper: copper(1), farCopper: copper(HIDDEN_SHADE), line: line(0xffffff), farLine: line(0x6e6e6e) }
 			const group = new THREE.Group()
 			for (const m of meshes) {
+				if (m.exposed) continue
 				const g = geometryOf(m)
 				const mesh = new THREE.Mesh(g, materials.copper)
 				mesh.renderOrder = 11
@@ -1095,13 +1189,14 @@ export class BoardEngine {
 			if (!this.boxRefDistance) this.boxRefDistance = d
 			m.linewidth = Math.min(3, Math.max(1, 1.2 * Math.sqrt(this.boxRefDistance / d)))
 		}
+		this.paintBorder()
 		this.renderer.render(this.world, this.camera)
 		if (this.glows.size > 0) {
 			const facing = this.facing()
 			if (facing !== this.glowFacing) for (const g of this.glows.values()) this.paintGlow(g, facing)
 			this.glowFacing = facing
 		}
-		if (this.highlight?.parent === this.overlay || this.glows.size > 0) {
+		if (this.highlight?.parent === this.overlay || this.exposed || this.border.length > 0 || this.glows.size > 0) {
 			this.renderer.autoClear = false
 			this.renderer.clearDepth()
 			this.renderer.render(this.overlay, this.camera)
@@ -1109,6 +1204,123 @@ export class BoardEngine {
 		}
 		this.timing.frame = performance.now() - started
 		for (const listener of this.renderListeners) listener()
+	}
+
+	// --- moving parts ------------------------------------------------------------------------
+
+	// The face a part sits on, under a screen point (world).
+	private onFace(component: number, clientX: number, clientY: number) {
+		const z = this.scene.components[component]?.side === "bottom" ? -this.frame.thickness : 0
+		return this.rayAt(clientX, clientY).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), new THREE.Vector3())
+	}
+
+	private partMeshes(component: number) {
+		const out: { mesh: THREE.Object3D; matrix: THREE.Matrix4; auto: boolean }[] = []
+		for (const g of [this.parts, this.solder, this.boxes])
+			for (const mesh of g.children)
+				if (mesh.userData.component === component) {
+					mesh.updateMatrix()
+					out.push({ mesh, matrix: mesh.matrix.clone(), auto: mesh.matrixAutoUpdate })
+				}
+		return out
+	}
+
+	// A press on a selected part (one alone) starts moving it.
+	private startPartDrag(clientX: number, clientY: number) {
+		if (!this.selected || this.selected.size !== 1) return false
+		const hit = this.pick(clientX, clientY)
+		if (hit?.kind !== "component" || !this.selected.has(hit.index)) return false
+		const start = this.onFace(hit.index, clientX, clientY)
+		if (!start) return false
+		this.putBack()
+		this.partDrag = { component: hit.index, start, dx: 0, dy: 0, turn: 0, meshes: this.partMeshes(hit.index) }
+		return true
+	}
+
+	private dragPart(clientX: number, clientY: number) {
+		const p = this.partDrag!
+		const now = this.onFace(p.component, clientX, clientY)
+		if (!now) return
+		p.dx = (now.x - p.start.x) / MM
+		p.dy = (now.y - p.start.y) / MM
+		this.showPart(p.component, p.meshes, p.dx, p.dy, p.turn)
+	}
+
+	// Draws a part's meshes moved by dx, dy (mils) and turned about its origin (degrees).
+	private showPart(component: number, meshes: { mesh: THREE.Object3D; matrix: THREE.Matrix4 }[], dx: number, dy: number, turn: number) {
+		const c = this.scene.components[component]
+		if (!c) return
+		const ox = (c.x - this.frame.cx) * MM, oy = (c.y - this.frame.cy) * MM
+		const m = new THREE.Matrix4().makeTranslation(ox + dx * MM, oy + dy * MM, 0)
+			.multiply(new THREE.Matrix4().makeRotationZ((turn * Math.PI) / 180))
+			.multiply(new THREE.Matrix4().makeTranslation(-ox, -oy, 0))
+		for (const { mesh, matrix } of meshes) {
+			mesh.matrixAutoUpdate = false
+			mesh.matrix.multiplyMatrices(m, matrix)
+			mesh.matrixWorldNeedsUpdate = true
+		}
+		if (this.highlight?.visible) {
+			this.highlight.visible = false // (the outline of where it was)
+			this.hidHighlight = true
+		}
+		this.requestRender()
+	}
+
+	private endPartDrag(report: boolean) {
+		const p = this.partDrag
+		if (!p) return
+		this.partDrag = null
+		this.moved = { component: p.component, meshes: p.meshes }
+		if (report && (Math.abs(p.dx) > 0.01 || Math.abs(p.dy) > 0.01 || p.turn !== 0)) this.events.partMoved?.(p.component, p.dx, p.dy, p.turn)
+		else this.putBack()
+	}
+
+	// Space: the part being dragged turns 90° (it is reported when it is let go); none: the selected one turns now.
+	turnPart(): boolean {
+		if (!this.movesParts) return false
+		if (this.partDrag) {
+			const p = this.partDrag
+			p.turn = (p.turn + 90) % 360
+			this.showPart(p.component, p.meshes, p.dx, p.dy, p.turn)
+			return true
+		}
+		if (!this.selected || this.selected.size !== 1) return false
+		const component = [...this.selected][0]!
+		this.putBack()
+		const meshes = this.partMeshes(component)
+		this.showPart(component, meshes, 0, 0, 90)
+		this.moved = { component, meshes }
+		this.events.partMoved?.(component, 0, 0, 90)
+		return true
+	}
+
+	// Escape while dragging: back where it was, nothing reported.
+	cancelPartDrag(): boolean {
+		const p = this.partDrag
+		if (!p) return false
+		this.partDrag = null
+		this.moved = { component: p.component, meshes: p.meshes }
+		this.putBack()
+		return true
+	}
+
+	// A moved part drawn where it was (the host refused the move).
+	putBack() {
+		const m = this.moved ?? this.partDrag
+		this.moved = null
+		if (!m) return
+		for (const { mesh, matrix, auto } of m.meshes) {
+			mesh.matrix.copy(matrix)
+			mesh.matrixAutoUpdate = auto
+			mesh.matrixWorldNeedsUpdate = true
+		}
+		if (this.hidHighlight && this.highlight) this.highlight.visible = true
+		this.hidHighlight = false
+		this.requestRender()
+	}
+
+	get draggingPart() {
+		return this.partDrag !== null
 	}
 
 	// --- mouse ---------------------------------------------------------------------------------
@@ -1119,6 +1331,10 @@ export class BoardEngine {
 		const down = (e: PointerEvent) => {
 			this.stopTurn()
 			el.setPointerCapture(e.pointerId)
+			if (e.button === 0 && this.movesParts && !e.shiftKey && !e.ctrlKey && !e.altKey && this.startPartDrag(e.clientX, e.clientY)) {
+				drag = { button: e.button, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: false, turns: false, pivot: new THREE.Vector3() }
+				return
+			}
 			drag = { button: e.button, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: false, turns: (e.button === 0 && !this.leftPans) || (e.button === 2 && e.shiftKey !== this.rightTurns), pivot: this.rotationPivot() }
 		}
 		const move = (e: PointerEvent) => {
@@ -1129,7 +1345,8 @@ export class BoardEngine {
 			drag.y = e.clientY
 			if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < CLICK_SLOP) return
 			drag.moved = true
-			if (drag.turns) this.rotate(dx, dy, drag.pivot)
+			if (this.partDrag) this.dragPart(e.clientX, e.clientY)
+			else if (drag.turns) this.rotate(dx, dy, drag.pivot)
 			else this.pan(dx, dy)
 		}
 		const up = (e: PointerEvent) => {
@@ -1137,6 +1354,11 @@ export class BoardEngine {
 			const click = !drag.moved && drag.button === 0
 			drag = null
 			el.releasePointerCapture(e.pointerId)
+			if (this.partDrag) {
+				const p = this.partDrag
+				if (!click || p.turn !== 0) return this.endPartDrag(true)
+				this.endPartDrag(false) // a click on a selected part: a pick as ever
+			}
 			if (click) this.events.pick(this.pick(e.clientX, e.clientY), e.clientX, e.clientY)
 		}
 		const wheel = (e: WheelEvent) => {
@@ -1484,28 +1706,124 @@ export class BoardEngine {
 		return this.boardAt(clientX, clientY, false)?.point.clone() ?? null
 	}
 
-	// Points on some objects' copper (world space), for a net's label to sit by: each pad's and via's
+	// Points on some objects' copper (world space), for a net's labels to sit by: each pad's and via's
 	// centre, each track's middle (else the middle of whatever the objects are), with the side it is
-	// seen from (a via or through-hole pad from both).
-	anchorsOf(ids: Iterable<number>): { point: THREE.Vector3; side: "top" | "bottom" | "both" | "inner" }[] {
-		const objects = [...ids].map(i => this.scene.objects[i]).filter((o): o is PcbObject => o !== undefined)
+	// seen from (a via or through-hole pad from both). onLayer: only what is on that layer, at its depth.
+	anchorsOf(ids: Iterable<number>, onLayer: string | null = null): CopperAnchor[] {
+		const objects = [...ids]
+			.map(i => this.scene.objects[i])
+			.filter((o): o is PcbObject => o !== undefined && (onLayer === null || (o.span ? this.copperOrder.includes(onLayer) && this.spans(o, onLayer) : o.layer === onLayer)))
+		const depth = onLayer === null ? 0 : -(this.data.stack.find(l => l.key === onLayer)?.top ?? 0) * MM
 		const small = objects.filter(o => o.kind === "pad" || o.kind === "via" || o.kind === "track")
-		const out: { point: THREE.Vector3; side: "top" | "bottom" | "both" | "inner" }[] = []
+		const out: CopperAnchor[] = []
 		const thickness = this.frame.thickness
 		for (const o of small.length ? small : objects) {
 			const [x, y] = o.at ?? [(o.bbox[0] + o.bbox[2]) / 2, (o.bbox[1] + o.bbox[3]) / 2]
 			const at = (z: number) => new THREE.Vector3((x - this.frame.cx) * MM, (y - this.frame.cy) * MM, z)
-			if (o.span) out.push({ point: at(0), side: "both" }, { point: at(-thickness), side: "both" })
-			else if (o.layer === "TOP") out.push({ point: at(0), side: "top" })
-			else if (o.layer === "BOTTOM") out.push({ point: at(-thickness), side: "bottom" })
+			const of = { id: o.id, size: o.kind === "track" ? (o.width ?? 0) * (o.length ?? 0) : (o.bbox[2] - o.bbox[0]) * (o.bbox[3] - o.bbox[1]), rough: !small.length, half: (!small.length ? [0, 0] : o.kind === "track" ? [((o.width ?? 0) / 2) * MM, ((o.width ?? 0) / 2) * MM] : [((o.bbox[2] - o.bbox[0]) / 2) * MM, ((o.bbox[3] - o.bbox[1]) / 2) * MM]) as [number, number] }
+			const open = (side: "top" | "bottom") => (typeof o.mask?.[side] === "number" ? side : null)
+			if (onLayer !== null) out.push({ ...of, point: at(depth), side: "both", exposed: null })
+			else if (o.span) out.push({ ...of, point: at(0), side: "both", exposed: open("top") }, { ...of, point: at(-thickness), side: "both", exposed: open("bottom") })
+			else if (o.layer === "TOP") out.push({ ...of, point: at(0), side: "top", exposed: open("top") })
+			else if (o.layer === "BOTTOM") out.push({ ...of, point: at(-thickness), side: "bottom", exposed: open("bottom") })
 			else {
 				const layer = this.data.stack.find(l => l.key === o.layer)
-				out.push({ point: at(layer ? -layer.top * MM : -thickness / 2), side: "inner" })
+				out.push({ ...of, point: at(layer ? -layer.top * MM : -thickness / 2), side: "inner", exposed: null })
 			}
 		}
-		// A label looks among a few hundred at most: an even sample of a big net.
-		const step = Math.ceil(out.length / ANCHOR_LIMIT)
-		return step > 1 ? out.filter((_, i) => i % step === 0) : out
+		return out.length > ANCHOR_LIMIT ? out.sort((a, b) => b.size - a.size).slice(0, ANCHOR_LIMIT) : out
+	}
+
+	// Whether a point on the copper shows from the camera: no part and no board in front of it.
+	uncovered(point: THREE.Vector3): boolean {
+		const p = this.toCanvas(point)
+		if (!p) return false
+		const rect = this.canvas.getBoundingClientRect()
+		const ray = this.rayAt(rect.left + p.x, rect.top + p.y)
+		const hit = ray.intersectObjects(this.pickable(), false)[0]
+		if (!hit) return true
+		const slack = hit.object.userData.component !== undefined ? 0.02 : COVER_SLACK
+		return hit.distance >= ray.ray.origin.distanceTo(point) - slack
+	}
+
+	// A spot in view where some objects' copper is, the nearest to the canvas's middle. uncovered: where no part
+	// or other copper covers it; layer: on the current layer (a layer mode on); any: on whichever layer.
+	copperInView(ids: ReadonlySet<number>, where: "uncovered" | "layer" | "any"): THREE.Vector3 | null {
+		const rect = this.canvas.getBoundingClientRect()
+		const spots: { x: number; y: number; d: number }[] = []
+		for (let x = PROBE_MARGIN; x <= rect.width - PROBE_MARGIN; x += PROBE_PX)
+			for (let y = PROBE_MARGIN; y <= rect.height - PROBE_MARGIN; y += PROBE_PX) spots.push({ x, y, d: Math.hypot(x - rect.width / 2, y - rect.height / 2) })
+		spots.sort((a, b) => a.d - b.d)
+		const layers = where === "any" ? this.data.stack.filter(l => l.kind === "copper" && [...ids].some(i => this.scene.objects[i]?.layer === l.key)) : []
+		for (const s of spots) {
+			if (where === "any") {
+				const ray = this.rayAt(rect.left + s.x, rect.top + s.y).ray
+				for (const l of layers) {
+					const point = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), l.top * MM), new THREE.Vector3())
+					if (!point) continue
+					const found = hitsAt(this.index, point.x / MM + this.frame.cx, point.y / MM + this.frame.cy, { tolerance: 0, isShown: o => o.layer === l.key && ids.has(o.id), isPartShown: () => false, current: l.key, side: this.facing() })
+					if (found.some(h => h.kind === "object")) return point
+				}
+				continue
+			}
+			const at = this.boardAt(rect.left + s.x, rect.top + s.y, where === "uncovered")
+			if (!at?.hit || at.hit.object.userData.component !== undefined) continue
+			for (const h of hitsAt(this.index, at.x, at.y, { ...this.hitOptions(at), isPartShown: () => false })) {
+				const o = h.kind === "object" ? this.scene.objects[h.id]! : null
+				if (!o || !(o.span || this.copperOrder.includes(o.layer))) continue
+				if (ids.has(o.id)) return at.point.clone()
+				break // other copper on top
+			}
+		}
+		return null
+	}
+
+	// Which of some highlighted objects' copper shows under a screen point (its id), or null. inPlace: what no part or
+	// other copper covers, exposed copper through the parts too; else on every layer, or the layer mode's own.
+	highlightedAt(clientX: number, clientY: number, ids: ReadonlySet<number>, inPlace: boolean): number | null {
+		if (inPlace) {
+			const at = this.boardAt(clientX, clientY, false)
+			if (!at?.hit) return null
+			const under = this.boardAt(clientX, clientY, true)?.hit?.object.userData.component !== undefined
+			for (const h of hitsAt(this.index, at.x, at.y, { ...this.hitOptions(at), tolerance: 0, isPartShown: () => false })) {
+				const o = h.kind === "object" ? this.scene.objects[h.id]! : null
+				if (!o || !(o.span || this.copperOrder.includes(o.layer))) continue
+				return ids.has(o.id) && (!under || typeof o.mask?.[at.side] === "number") ? o.id : null
+			}
+			return null
+		}
+		const { ray } = this.rayAt(clientX, clientY)
+		const layers = this.data.stack.filter(l => l.kind === "copper" && (this.layerView.mode === "all" || l.key === this.layerView.current))
+		if (this.facing() === "bottom") layers.reverse()
+		for (const l of layers) {
+			const p = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), l.top * MM), new THREE.Vector3())
+			if (!p) continue
+			const isShown = (o: PcbObject) => ids.has(o.id) && (o.span ? this.spans(o, l.key) : o.layer === l.key)
+			const found = hitsAt(this.index, p.x / MM + this.frame.cx, p.y / MM + this.frame.cy, { tolerance: 0, isShown, isPartShown: () => false, current: l.key, side: this.facing() }).find(h => h.kind === "object")
+			if (found?.kind === "object") return found.id
+		}
+		return null
+	}
+
+	// The board's own copper colour, as CSS.
+	get copperColor() {
+		return `rgb(${this.data.colors.copper.map(c => Math.round(c * 255)).join(", ")})`
+	}
+
+	// Points round everything drawn: the board's outline on both faces, and the corners of the shown parts' boxes.
+	extent(): THREE.Vector3[] {
+		const out: THREE.Vector3[] = []
+		const ring = this.scene.outline
+		for (let i = 0; i + 1 < ring.length; i += 2)
+			for (const z of [0, -this.frame.thickness]) out.push(new THREE.Vector3((ring[i]! - this.frame.cx) * MM, (ring[i + 1]! - this.frame.cy) * MM, z))
+		for (const o of this.pickable()) {
+			if (o.userData.component === undefined) continue
+			const g = (o as THREE.Mesh).geometry
+			if (!g.boundingBox) g.computeBoundingBox()
+			const { min, max } = g.boundingBox!
+			for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) out.push(new THREE.Vector3(x, y, z).applyMatrix4(o.matrixWorld))
+		}
+		return out
 	}
 
 	// Where a world point shows on the canvas (CSS px from its top left), or null behind the camera.
@@ -1535,6 +1853,7 @@ export class BoardEngine {
 		this.pendingIdle?.()
 		for (const c of this.cleanup) c()
 		this.setHighlight(null, false)
+		this.setBorder(null)
 		cancelAnimationFrame(this.glowFrame)
 		for (const g of this.glows.values()) this.disposeGlow(g)
 		for (const g of this.ghosts.values()) g.dispose()

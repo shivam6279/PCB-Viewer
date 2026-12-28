@@ -7,20 +7,23 @@ export const DIM_LEVEL = 0.5 // luminance kept by the dimmed scene
 
 export interface Dimmer {
 	uniform: { value: number } // 0 = normal, 1 = dimmed
+	mute: { value: number } // colour taken away at the same brightness (0..1): copper shown in place
 }
 
 export function createDimmer(): Dimmer {
-	return { uniform: { value: 0 } }
+	return { uniform: { value: 0 }, mute: { value: 0 } }
 }
 
 // Rewrites a material's shader so it greys and darkens with the dimmer.
 export function dimmable<T extends THREE.Material>(m: T, dimmer: Dimmer): T {
 	m.onBeforeCompile = shader => {
 		shader.uniforms.uDim = dimmer.uniform
-		shader.fragmentShader = "uniform float uDim;\n" + shader.fragmentShader.replace(
+		shader.uniforms.uMute = dimmer.mute
+		shader.fragmentShader = "uniform float uDim;\nuniform float uMute;\n" + shader.fragmentShader.replace(
 			"#include <dithering_fragment>",
 			`#include <dithering_fragment>
 	float dimLum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+	gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(dimLum), uMute);
 	gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(dimLum * ${DIM_LEVEL.toFixed(2)}), uDim);`,
 		)
 	}

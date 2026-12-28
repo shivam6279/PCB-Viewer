@@ -47,7 +47,7 @@ test("the board and its parts draw in 3D", async ({ page }) => {
 
 test("clicking a part selects it: the rest goes grey and the inspector opens", async ({ page }) => {
 	await openCubli3d(page)
-	const p = await clientOfComponent(page, "U13_ESC")
+	const p = await clientOfComponent(page, "U13_ESC_3")
 	await page.mouse.click(p.x, p.y)
 	await expect(page.locator(".inspector")).toBeVisible()
 	await expect(page.locator(".inspector")).toContainText("U13_ESC")
@@ -60,7 +60,7 @@ test("a part hidden from the inspector is noted on top and listed in the Objects
 	await openCubli3d(page)
 	const stats = () => page.evaluate(() => (document.querySelector(".view3d-canvas") as any).__view3d.stats())
 	const before = (await stats()).shown
-	const p = await clientOfComponent(page, "U13_ESC")
+	const p = await clientOfComponent(page, "U13_ESC_3")
 	await page.mouse.click(p.x, p.y)
 	const inspector = page.locator(".inspector")
 	await inspector.getByRole("button", { name: "Hide" }).click()
@@ -197,7 +197,7 @@ test("Orthographic keeps parallel edges parallel, and zoom and picking still fol
 	// the zoom.)
 	// (The zoom is the view height.)
 	const zoom = () => page.evaluate(() => (document.querySelector(".view3d-canvas") as any).__view3d.camera.top)
-	const before = await clientOfComponent(page, "U13_ESC")
+	const before = await clientOfComponent(page, "U13_ESC_3")
 	const m = { x: Math.round(before.x), y: Math.round(before.y) }
 	const h0 = await zoom()
 	await page.mouse.move(m.x, m.y)
@@ -205,7 +205,7 @@ test("Orthographic keeps parallel edges parallel, and zoom and picking still fol
 	await page.waitForTimeout(200)
 	const scale = h0 / (await zoom())
 	expect(scale).toBeGreaterThan(2)
-	const after = await clientOfComponent(page, "U13_ESC")
+	const after = await clientOfComponent(page, "U13_ESC_3")
 	expect(Math.hypot(after.x - m.x - (before.x - m.x) * scale, after.y - m.y - (before.y - m.y) * scale)).toBeLessThan(0.5)
 	await shot(page, "3d-orthographic-zoomed")
 
@@ -242,7 +242,7 @@ test("Orthographic keeps parallel edges parallel, and zoom and picking still fol
 	await shot(page, "3d-orthographic-turned")
 
 	// Switching projection keeps the point in the middle of the screen and its size there.
-	const spot = () => clientOfComponent(page, "U13_ESC")
+	const spot = () => clientOfComponent(page, "U13_ESC_3")
 	const at0 = await spot()
 	const pivotPx = async () => {
 		const st = await state()
@@ -566,4 +566,193 @@ test("a bottom-side part's 3D button frames it from below", async ({ page }) => 
 	const facing = () => page.evaluate(() => { const e = (document.querySelector(".view3d-canvas") as any).__view3d; return new e.camera.position.constructor(0, 0, 1).applyQuaternion(e.getView().quaternion).z })
 	await expect.poll(facing).toBeLessThan(-0.99)
 	await shot(page, "3d-bottom-part")
+})
+
+test("a selected net shows in place at first; Path view shows all of it, Single layer the current layer's", async ({ page }) => {
+	await openCubli3d(page)
+	const state = () =>
+		page.evaluate(() => {
+			const e = (document.querySelector(".view3d-canvas") as any).__view3d
+			return {
+				dimmed: e.dimmer.uniform.value,
+				mute: e.dimmer.mute.value,
+				exposed: e.exposed?.children.map((m: any) => m.userData.layer).sort() ?? null, // through the parts
+				covered: e.highlight?.children.find((m: any) => m.material.name === "covered")?.material.opacity ?? null,
+				over: e.highlight?.parent === e.overlay,
+				layers: [...new Set((e.highlight?.children ?? []).filter((m: any) => m.visible && m.userData.role === "copper").map((m: any) => m.userData.layer))],
+				parts: e.parts.visible,
+			}
+		})
+	const select = async (net: string) => {
+		await page.locator(".tree-row", { hasText: new RegExp(`^${net}$`) }).first().click()
+		await expect(page.locator(".inspector")).toContainText(net)
+		await page.waitForTimeout(1200)
+	}
+	const toggle = page.getByRole("radiogroup", { name: "Selected copper" })
+	const tag = page.locator(".view3d-net-tag.small.shown").first()
+	await expect(toggle).toHaveCount(0)
+	await page.getByRole("button", { name: "Expand Nets" }).click()
+	await select("GND")
+
+	// Normal: nothing greyed, the copper in the scene (parts and board in front of it), the label on copper that shows.
+	await expect(toggle.getByRole("radio", { name: "Normal" })).toHaveAttribute("aria-checked", "true")
+	expect(await state()).toMatchObject({ dimmed: 0, over: false, parts: true })
+	await expect.poll(async () => (await state()).layers.length, { timeout: 20_000 }).toBeGreaterThan(2)
+	await page.locator(".net-table thead").hover()
+	await expect(tag).toBeVisible()
+	await shot(page, "3d-copper-normal")
+	// Copper under the mask softer than exposed copper, the rest without colour.
+	expect(await state()).toMatchObject({ mute: 1, covered: 0.5, exposed: ["BOTTOM", "TOP"] })
+
+	// Path view: every layer of it, over the greyed board.
+	await toggle.getByRole("radio", { name: "Path view" }).click()
+	await page.waitForTimeout(400)
+	expect(await state()).toMatchObject({ dimmed: 1, mute: 0, covered: null, exposed: null, over: true, parts: true })
+	expect((await state()).layers.length).toBeGreaterThan(2)
+	await page.locator(".net-table thead").hover()
+	await expect(tag).toBeVisible()
+	await shot(page, "3d-copper-path")
+
+	// Single layer: the current layer's copper alone.
+	await page.keyboard.press("Shift+S")
+	await page.waitForTimeout(600)
+	expect(await state()).toMatchObject({ dimmed: 1, over: true, parts: false, layers: ["TOP"] })
+	await page.locator(".net-table thead").hover()
+	await expect(tag).toBeVisible()
+	await shot(page, "3d-copper-single")
+
+	await page.keyboard.press("Shift+S")
+	await page.waitForTimeout(600)
+	await select("12V")
+	expect(await state()).toMatchObject({ dimmed: 0, over: false, parts: true })
+	await shot(page, "3d-copper-normal-12v")
+
+	await page.keyboard.press("Escape")
+	await expect(toggle).toHaveCount(0)
+	expect(await state()).toMatchObject({ dimmed: 0, mute: 0, parts: true })
+})
+
+test("the selected nets' table: labels only while it is hovered, a row's copper in a white border; the net's name at the cursor over its copper", async ({ page }) => {
+	await openCubli3d(page)
+	await page.getByRole("button", { name: "Expand Nets" }).click()
+	await page.locator(".tree-row", { hasText: /^12V$/ }).first().click()
+	const shown = page.locator(".view3d-net-tag.small.shown")
+	const look = (margin: number) =>
+		page.evaluate(margin => {
+			const e = (document.querySelector(".view3d-canvas") as any).__view3d
+			const xs = e.scene.outline.filter((_: number, i: number) => i % 2 === 0), ys = e.scene.outline.filter((_: number, i: number) => i % 2 === 1)
+			const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
+			const dx = (x1 - x0) * margin, dy = (y1 - y0) * margin
+			e.setView(e.fitView([x0 - dx, y0 - dy, x1 + dx, y1 + dy], "top"))
+		}, margin)
+	const arrows = page.locator(".view3d-net-leads .lead.shown .head.ink")
+	const table = page.getByRole("table", { name: "Selected nets" })
+	const row = (net: string) => table.locator("tbody tr", { hasText: net })
+	const border = () => page.evaluate(() => { const e = (document.querySelector(".view3d-canvas") as any).__view3d; return e.border.filter((b: any) => b.visible).map((b: any) => `${b.userData.layer}${b.userData.exposed ? " exposed" : ""}`).sort() })
+	await expect(table.locator("tbody tr")).toHaveCount(1)
+	await expect(page.getByRole("button", { name: "Labels", exact: true })).toHaveCount(0)
+	await page.waitForTimeout(800)
+	await expect(shown).toHaveCount(0)
+	expect(await border()).toEqual([])
+	// One net: a single label, whole board in view or zoomed in.
+	for (const margin of [0.15, -0.3]) {
+		await look(margin)
+		await row("12V").hover()
+		await page.waitForTimeout(800)
+		await expect(shown).toHaveCount(1)
+		await expect(arrows).toHaveCount(0)
+		await shot(page, `3d-net-single${margin > 0 ? "" : "-zoomed"}`)
+	}
+
+	// A second one, with Shift+double-click on its copper.
+	await look(0.15)
+	const gnd = await page.evaluate(() => {
+		const e = (document.querySelector(".view3d-canvas") as any).__view3d
+		const r = e.canvas.getBoundingClientRect()
+		for (let y = r.top + 150; y < r.bottom - 20; y += 9) for (let x = r.left + 380; x < r.right - 150; x += 9) if (e.netAt(x, y) === "GND") return { x, y }
+		return null
+	})
+	expect(gnd).not.toBeNull()
+	await page.keyboard.down("Shift")
+	await page.mouse.dblclick(gnd!.x, gnd!.y)
+	await page.keyboard.up("Shift")
+	await expect(table.locator("tbody tr")).toHaveCount(2)
+	// At the cursor over the highlighted copper; not off it.
+	const at = page.getByRole("status", { name: "Net under the cursor" })
+	await page.mouse.move(gnd!.x + 1, gnd!.y)
+	await expect(at).toHaveText("GND")
+	await expect(shown.filter({ hasNotText: "GND" })).toHaveCount(0)
+	await shot(page, "3d-net-cursor")
+	await page.mouse.move(700, 850)
+	await expect(at).toHaveCount(0)
+	await expect(shown).toHaveCount(0)
+	// A row: that net's labels alone, and its border.
+	for (const net of ["12V", "GND"]) {
+		await row(net).hover()
+		await expect.poll(async () => (await border()).length, { timeout: 20_000 }).toBeGreaterThan(1)
+		await expect.poll(async () => [...new Set(await shown.allTextContents())]).toEqual([net])
+		await page.waitForTimeout(400)
+		await shot(page, `3d-net-row-${net}`)
+	}
+	// Elsewhere on the table: every net's.
+	await table.locator("thead").hover()
+	await expect.poll(async () => [...new Set(await shown.allTextContents())].sort()).toEqual(["12V", "GND"])
+	expect(await border()).toEqual([])
+	await expect.poll(() => arrows.count(), { timeout: 20_000 }).toBeGreaterThan(2)
+	await page.waitForTimeout(500)
+	const moved = await page.evaluate(async () => {
+		const e = (document.querySelector(".view3d-canvas") as any).__view3d
+		const at = () => new Map([...document.querySelectorAll<HTMLElement>(".view3d-net-tag.small.shown")].map(t => [t, t.style.transform.match(/-?[\d.]+/g)!.map(Number)]))
+		const first = at()
+		let last = first, step = 0, born = 0, total = 0
+		for (let i = 0; i < 40; i++) {
+			e.turnAbout("x", -0.01)
+			await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+			const now = at()
+			for (const [t, p] of now) {
+				const q = last.get(t), f = first.get(t)
+				if (!q || !f) born++
+				else (step = Math.max(step, Math.hypot(p[0]! - q[0]!, p[1]! - q[1]!))), (total = Math.max(total, Math.hypot(p[0]! - f[0]!, p[1]! - f[1]!)))
+			}
+			last = now
+		}
+		return { step, born, total }
+	})
+	expect(moved.total).toBeGreaterThan(3) // they do follow the board
+	expect(moved.step).toBeLessThan(8)
+	expect(moved.born).toBe(0)
+	await expect.poll(() => shown.count()).toBeGreaterThan(0)
+	expect(await shown.count()).toBeLessThanOrEqual(4)
+
+	// The whole board in view: the labels off it, with arrows. Only board in view: beside the copper, without.
+	await look(0.15)
+	await page.waitForTimeout(800)
+	expect(await arrows.count()).toBeGreaterThan(2)
+	const onBoard = await page.evaluate(() => {
+		const e = (document.querySelector(".view3d-canvas") as any).__view3d
+		return [...document.querySelectorAll(".view3d-net-tag.small.shown")].map(t => {
+			const r = t.getBoundingClientRect()
+			return [[r.left, r.top], [r.right, r.top], [r.left, r.bottom], [r.right, r.bottom]].some(([x, y]) => e.rayAt(x, y).intersectObjects(e.pickable(), false).length > 0)
+		})
+	})
+	expect(onBoard.length).toBeGreaterThan(1)
+	expect(onBoard).not.toContain(true)
+	await shot(page, "3d-net-arrows")
+	await look(-0.3)
+	await page.waitForTimeout(800)
+	await expect(arrows).toHaveCount(0)
+	await shot(page, "3d-net-labels")
+
+	// Off the table: none.
+	await page.mouse.move(700, 850)
+	await expect(shown).toHaveCount(0)
+	// Path view: the border on every layer the net is on.
+	await page.getByRole("radio", { name: "Path view" }).click()
+	await row("GND").hover()
+	await expect.poll(async () => (await border()).length, { timeout: 20_000 }).toBeGreaterThan(2)
+	await page.waitForTimeout(500)
+	await shot(page, "3d-net-row-path")
+	await page.keyboard.press("Escape")
+	await expect(table).toHaveCount(0)
+	expect(await border()).toEqual([])
 })

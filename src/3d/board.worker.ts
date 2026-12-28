@@ -23,7 +23,7 @@ let board: Board3d | null = null
 let models: Map<string, Uint8Array | null> | null = null // the embedded STEP files, read once asked for
 const estimates = new Map<StepQuality, StepEstimate>()
 
-const buffersOf = (meshes: GeoMesh[]) => meshes.flatMap(m => [m.positions.buffer, m.normals.buffer, m.index.buffer, ...(m.bvh?.roots ?? [])] as ArrayBuffer[])
+const buffersOf = (meshes: GeoMesh[]) => meshes.flatMap(m => [m.positions.buffer, m.normals.buffer, m.index.buffer, ...(m.edges ? [m.edges.buffer] : []), ...(m.bvh?.roots ?? [])] as ArrayBuffer[])
 
 // Each mesh's ray-test tree, built here rather than on the page (~1 s for Cubli). Building it reorders
 // the triangles, so the mesh takes the tree's index.

@@ -14,6 +14,8 @@ export interface Embed3d {
 	onPick: ((designator: string | null) => void) | null // set: a click reports the part instead of selecting it
 	leftPans: boolean // a left drag pans instead of turning
 	several: { parts: Set<number>; objects: Set<number> } | null // the host's selection when it is more than one thing (scene indices)
+	// set: a selected part can be dragged and turned (Space) in the view, and the host is told (scene index, mils y up, degrees)
+	onPartMoved: ((component: number, dx: number, dy: number, turn: number) => void) | null
 }
 
-export const useEmbed3d = create<Embed3d>(() => ({ lit: null, tints: new Map(), boxed: new Set(), faded: new Set(), desaturate: 0, fadedOpacity: 0.75, hidden: new Set(), onPick: null, leftPans: false, several: null }))
+export const useEmbed3d = create<Embed3d>(() => ({ lit: null, tints: new Map(), boxed: new Set(), faded: new Set(), desaturate: 0, fadedOpacity: 0.75, hidden: new Set(), onPick: null, leftPans: false, several: null, onPartMoved: null }))

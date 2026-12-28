@@ -39,7 +39,7 @@ const KICAD_COLORS: Record<string, Rgb> = {
 	Purple: [0.125, 0.008, 0.208],
 	"Light Purple": [0.467, 0.122, 0.357],
 	Yellow: [0.761, 0.765, 0],
-	"FR4 natural": [0.439, 0.392, 0.216],
+	"FR4 natural": [0.898, 0.886, 0.741], // bare laminate: pale greenish cream, lighter than copper so traces read through the mask
 	"FR4 natural, dark": [0.235, 0.204, 0.137],
 	"PTFE natural": [0.984, 0.957, 0.808],
 	"Polyimide": [0.639, 0.494, 0.122],
@@ -77,7 +77,7 @@ function boardColors(stackup: SNode | undefined): Board3dColors {
 		topMaskOpacity: Math.min(topMask?.alpha ?? 1, 0.85),
 		bottomMask: bottomMask?.rgb ?? topMask?.rgb ?? green,
 		bottomMaskOpacity: Math.min(bottomMask?.alpha ?? topMask?.alpha ?? 1, 0.85),
-		copper: [0.875, 0.788, 0.318],
+		copper: [0.757, 0.663, 0.141],
 		topSilk: topSilk?.rgb ?? [0.961, 0.961, 0.961],
 		bottomSilk: bottomSilk?.rgb ?? topSilk?.rgb ?? [0.961, 0.961, 0.961],
 	}

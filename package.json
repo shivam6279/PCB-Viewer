@@ -1,7 +1,7 @@
 {
   "name": "pcb-viewer",
   "version": "1.0.0",
-  "description": "A browser viewer for Altium Designer projects: schematics, PCB and 3D, any commit of a GitHub repo, and side-by-side commit diffs.",
+  "description": "A browser viewer for Altium Designer and KiCad projects: schematics, PCB and 3D, any commit of a GitHub repo, and side-by-side commit diffs.",
   "scripts": {
     "test": "vitest run",
     "dev": "vite",

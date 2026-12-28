@@ -1,8 +1,8 @@
 # PCB-Viewer
 
-A static, client-side web app for Altium Designer projects: schematic, PCB and 3D views with
+A static, client-side web app for Altium Designer and KiCad projects: schematic, PCB and 3D views with
 cross-probing, any commit of the owner's GitHub repo, and side-by-side commit diffs. Personal tool for
-the owner; hosted on GitHub Pages, nothing uploaded. Not affiliated with Altium.
+the owner; hosted on GitHub Pages, nothing uploaded. Not affiliated with Altium or KiCad.
 
 - **Git: commit only when the owner asks.** Branch `main`. The site is live (both repos public, the deploy
   workflow active): every `git push` to main deploys to Pages — say so before pushing.
@@ -46,9 +46,7 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   projects; a folder holding just one project folds into it).
 - `tools/build-index.mjs`: the index, from plain git on a blobless clone (no API). Run by
   `.github/workflows/pages.yml` on push, by hand, on a `pcb-push` repository_dispatch, and every 2 hours.
-  Locally, `public/index` is refreshed only by `npm run index` (after pulling the PCB clone). `GitHub.indexFreshness` + `src/app/IndexNotice.tsx`: on opening (and signing in) the
-  app asks GitHub for the branch heads (the one API request with an index) and shows a notice when
-  the index is behind, or when it can't check (private repo without a token).
+  Locally, `public/index` is refreshed only by `npm run index` (after pulling the PCB clone).
 - Screens: `src/app/Home.tsx` (start: top bar + search, project tree, drop zone or the selected
   project's `ProjectDetails.tsx` history; a viewer left for it is parked in `store.parked` and offered
   back), `CommitSwitcher.tsx` (commit pickers + Compare); URL ↔ screen in `src/app/github-open.ts`.
@@ -192,7 +190,9 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   selection only clears it (`hitInSelection`); Shift-hover outlines (white, fixed screen width) the copper of the current layer's net under the cursor
   (live view, per layer the merged shape stroked then cut out; eased per net: `drawNetGlow`), starting only when the mouse moves onto
   a net after Shift is pressed (`shiftHover`); the camera + layer state survive tab switches (`savedViews` in PcbView).
-- 3D: colours from the board's `3DCONFIGURATION`; the bare board is the core (FR4) colour under the
+- 3D: colours from the board's `3DCONFIGURATION` (KiCad: mask, silkscreen and laminate from the stackup; copper is not in
+  the file. What it does not name: `boardColors` in `kicad/board3d.ts`, bare FR4 a pale cream, lighter than the copper or traces
+  vanish under a dark mask); the prepreg's own colour is read but not drawn; the bare board is the core (FR4) colour under the
   translucent mask; even lighting fixed to the board, no specular. STEP placement: top
   `T(x,y,dz)·Rz·Ry·Rx`, bottom `T(x,y,-T-dz)·Rx(180°)·Rz·Ry·Rx` (corpus test checks all 441 Cubli bodies).
   occt-import-js returns colours LINEAR and misses/misorders some styles: solid colours come from
@@ -206,6 +206,21 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   Shift+Tab steps the selection through everything under the last click (`hitsAt`; right-click lists it);
   on 3D, F turns the board over (top <-> bottom): half a turn about the screen's vertical laid flat on the board,
   through the board centre (from the side: the line of sight laid flat), eased (`flip`).
+- 3D with copper selected (`copper-view.ts`; toggle under the projection slider, Shift+S steps): Normal (default: the
+  copper drawn in the scene in the board's own copper colour (never another highlight colour), so parts and board cover it), Path view (all of it over a greyed board, the
+  overlay pass), Single layer (the layer mode "only", highlight filtered to that layer). No net labels at rest: over highlighted
+  copper that shows (`highlightedAt`), its name at the cursor; the selected nets' table (`SelectedNets` in View3d,
+  on the canvas under the toggle): over a row, that net's labels and a white border round its copper (`setBorder`); elsewhere on the
+  table, every net's labels. Those labels (`net-tags.ts`): only one net selected, a single label beside its copper; several, with room
+  beside the board (every spot within `ARROW_PX` of a free place round the hull of what is drawn), up to 2 labels per net off it with
+  arrows to up to 8 spots, each stopping short of the copper; else (zoomed in) up to 4 labels beside their copper, no arrows.
+  Spots only on copper that shows (`uncovered`, else `copperInView`'s screen grid), where they name the most not named yet.
+  White, framed in the board's copper colour.
+  Pinned: while the view moves they only follow the board or fade out; new ones are placed once it rests.
+  Normal's levels (`COPPER_LEVELS`): copper under the mask at 50% (told apart by the stencil the
+  mask material writes), everything else fully desaturated at the same brightness (`Dimmer.mute`). The net's exposed copper
+  (`GeoMesh.exposed`: outer copper cut to the mask openings, `exposedMesh`) is drawn in full in the overlay pass, through
+  part bodies but not the board (front faces only).
 - 3D view cube (`ViewCube.tsx`, top right, see-through, faces depth-sorted with preserve-3d): CSS 3D faces set from
   the camera after every frame (`onRender`); a face click eases the view straight to that side about the
   mouse-turn pivot (`showFace`, faces in `CUBE_FACES`); a drag on it turns the board; hover arrows turn about one

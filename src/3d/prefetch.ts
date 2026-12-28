@@ -109,6 +109,44 @@ export function startBoard3d(key: string, readBoard: ReadBoard, side: Side = "pr
 	return load
 }
 
+// The last few selections' copper, kept: selecting one of them again shows it at once.
+const HIGHLIGHTS_KEPT = 8
+const HEAVY_NETS = 2 // built ahead once the board is loaded, and kept
+function keepLast(build: (ids: number[]) => Promise<GeoMesh[]>, ahead: number[][]) {
+	const kept = new Map<string, Promise<GeoMesh[]>>()
+	const heavy = new Map<string, Promise<GeoMesh[]>>()
+	const keyOf = (ids: number[]) => [...ids].sort((a, b) => a - b).join()
+	for (const ids of ahead) {
+		const key = keyOf(ids), job = build(ids)
+		heavy.set(key, job)
+		job.catch(() => heavy.delete(key))
+	}
+	return (ids: number[]) => {
+		const key = keyOf(ids)
+		const ready = heavy.get(key)
+		if (ready) return ready
+		const job = kept.get(key) ?? build(ids)
+		kept.delete(key)
+		kept.set(key, job)
+		job.catch(() => kept.delete(key))
+		if (kept.size > HIGHLIGHTS_KEPT) kept.delete(kept.keys().next().value!)
+		return job
+	}
+}
+
+// The nets with the most copper outline to work through (a ground pour's), as object ids.
+function heaviestNets(scene: PcbScene): number[][] {
+	const nets = new Map<string, { ids: number[]; points: number }>()
+	for (const o of scene.objects) {
+		if (!o.net) continue
+		let n = nets.get(o.net)
+		if (!n) nets.set(o.net, (n = { ids: [], points: 0 }))
+		n.ids.push(o.id)
+		for (const p of o.prims) n.points += p.t === "poly" ? p.rings.reduce((sum, r) => sum + r.length / 2, 0) : 1
+	}
+	return [...nets.values()].sort((a, b) => b.points - a.points).slice(0, HEAVY_NETS).map(n => n.ids)
+}
+
 export function load3d(parser: Parser, data: ProjectData, boardKey: string, readBoard: ReadBoard, side: Side = "primary"): Load3d {
 	let load = loads.get(data)
 	if (load) return load
@@ -125,7 +163,7 @@ export function load3d(parser: Parser, data: ProjectData, boardKey: string, read
 			board,
 			geometry,
 			models,
-			highlight: ids => remote.highlight(ids),
+			highlight: keepLast(ids => remote.highlight(ids), side === "primary" ? heaviestNets(scene) : []),
 			exportStep: (name, options, skipParts) => remote.exportStep(name, options, skipParts),
 			exportPreview: async options => (await early.preview()).exportPreview(options),
 			estimateStep: quality => remote.estimateStep(quality),

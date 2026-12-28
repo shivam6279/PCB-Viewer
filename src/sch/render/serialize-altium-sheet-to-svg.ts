@@ -1093,7 +1093,7 @@ function getOwningSchematicComponent(
 }
 
 // The outermost component (1) or sheet symbol (15) a record belongs to, if any.
-// Altium draws a multi-part component's designator with the shown part's letter: U1A, U1B. PARTCOUNT
+// A multi-part component's designator carries the shown part's letter: U1A, U1B. PARTCOUNT
 // counts the parts plus one.
 function designatorPartSuffix(
   record: AltiumRecord,

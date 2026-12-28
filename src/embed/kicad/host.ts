@@ -13,6 +13,7 @@ export type FromHost =
 	| { type: "enter"; seq: number; place: Place | null; side: "top" | "bottom" | null } // shown now, at this place (null: where it was left); side: straight at it (null: turned as it was left)
 	| { type: "leave"; seq: number } // the 2D view is about to take over: where are we?
 	| { type: "select"; uuids: string[]; net: string | null }
+	| { type: "moved"; ok: boolean } // the answer to "move": false, the part is drawn back where it was (the editor said why)
 
 export type ToHost =
 	| { type: "ready" } // the page runs
@@ -23,6 +24,7 @@ export type ToHost =
 	| { type: "projection"; projection: "perspective" | "orthographic" } // changed in the view
 	| { type: "pick"; uuids: string[]; net: string | null }
 	| { type: "key"; key: string; code: string; ctrl: boolean; shift: boolean; alt: boolean }
+	| { type: "move"; uuid: string; dx: number; dy: number; turn: number } // a footprint dragged / turned here: nm in KiCad's axes (y down), degrees counter-clockwise
 
 interface WebView {
 	postMessage(message: string): void
