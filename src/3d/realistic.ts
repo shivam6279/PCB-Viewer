@@ -189,6 +189,28 @@ export class RealisticLook {
 		u.uBottom!.value.set(...(color ? (color.map(c => c * BACK_FALL) as Rgb) : BACK_BOTTOM))
 	}
 
+	// Its shaders compiled, away from the page: a first frame without this holds everything up for seconds.
+	// The scene is as it was again when this returns; it can be drawn plainly until the promise is kept.
+	async prepare(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera): Promise<void> {
+		const { renderer, quad, passes, scene, occlusion, moving, still } = this
+		this.resize()
+		const compiling: Promise<unknown>[] = []
+		const back = this.enter(camera)
+		try {
+			this.pictured.changed()
+			renderer.setRenderTarget(scene) // (a shader is made for the kind of picture it draws into)
+			compiling.push(renderer.compileAsync(this.world, camera))
+			for (const [material, into] of [[passes.occlusion, occlusion], [passes.darken, moving], [passes.darken, still], [passes.show, null]] as const) {
+				quad.mesh.material = material
+				renderer.setRenderTarget(into)
+				compiling.push(renderer.compileAsync(quad.scene, quad.camera))
+			}
+		} finally {
+			back()
+		}
+		await Promise.all(compiling)
+	}
+
 	// One frame onto the canvas; the still pictures so far are kept if nothing has changed since.
 	render(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera) {
 		this.resize()

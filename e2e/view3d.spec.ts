@@ -538,6 +538,15 @@ test("solder joints are off at first; Solder Joints in the Objects panel builds 
 	expect((await solder()).shown).toBe(true)
 	await panel.getByRole("button", { name: "Hide Solder Joints" }).click()
 	expect((await solder()).shown).toBe(false)
+	// The Solder button over the view is the same switch.
+	const button = page.getByRole("button", { name: "Solder", exact: true })
+	await expect(button).toHaveAttribute("aria-pressed", "false")
+	await button.click()
+	await expect(button).toHaveAttribute("aria-pressed", "true")
+	expect((await solder()).shown).toBe(true)
+	await shot(page, "3d-solder")
+	await button.click()
+	expect((await solder()).shown).toBe(false)
 })
 
 test("a bottom-side part's 3D button frames it from below", async ({ page }) => {

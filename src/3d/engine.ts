@@ -209,6 +209,7 @@ export class BoardEngine {
 	private frameRequest = 0
 	private look: RealisticLook | null = null // the realistic look, while it is on (setRealistic)
 	private lookWanted = false
+	private lookComing = false // its shaders are being compiled
 	private hostBackground: Rgb | null = null
 	private restTimer = 0
 	private refineFrame = 0
@@ -687,7 +688,7 @@ export class BoardEngine {
 	}
 
 	// The realistic look (realistic.ts) on or off, with or without its fine surface textures. The normal look
-	// stays up until its code is here.
+	// stays up until its code is here and its shaders are compiled.
 	setRealistic(on: boolean) {
 		this.lookWanted = on
 		if (!on) {
@@ -705,8 +706,17 @@ export class BoardEngine {
 				)
 				return
 			}
-			this.look = new realistic.RealisticLook(this.renderer, this.world, [this.dimmer.uniform, this.dimmer.mute, this.mats.fade], this.tentedHoles(), c => this.scene.components[c]?.designator ?? "")
-			this.look.setBackground(this.hostBackground)
+			if (this.lookComing) return
+			this.lookComing = true
+			const look = new realistic.RealisticLook(this.renderer, this.world, [this.dimmer.uniform, this.dimmer.mute, this.mats.fade], this.tentedHoles(), c => this.scene.components[c]?.designator ?? "")
+			look.prepare(this.camera).catch(e => console.error("The realistic look's shaders could not be prepared", e)).then(() => {
+				this.lookComing = false
+				if (this.disposed || !this.lookWanted) return look.dispose()
+				this.look = look
+				look.setBackground(this.hostBackground)
+				this.requestRender()
+			})
+			return
 		}
 		this.requestRender()
 	}

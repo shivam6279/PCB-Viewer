@@ -598,8 +598,152 @@ function exposedMesh(ctx: Context, objects: PcbObject[], layerIndex: number, sid
 	return m.empty ? null : { ...m.mesh("copper", layer.key, "", { exposed: true }), edges: outlineEdges(ctx, tree, [z]) }
 }
 
+// What solder on a pad wets, on an outer side of the board: the pad, and whatever else of its net shows round it
+// in its solder mask opening (a pour or a track running in), other pads aside. An opening far larger than the
+// pad (a pour bared for heat or current) it wets only near the pad.
+const WIDE_OPENING = 3 // times the pad's area
+const WETS_ROUND = 10 // mils
+export function wettedCopper(scene: PcbScene, board: Board3d, pad: PcbObject, side: "top" | "bottom"): Paths64 {
+	const ctx = context(scene, board)
+	const drawn = ([] as Paths64)
+	for (const p of pad.prims) primPaths(p, drawn)
+	const own = union(drawn)
+	const openings = openingsOf(ctx, side)
+	if (!openings) return own
+	const near = cutsNear(boxed(openings), own)
+	const bare = run(ClipperLib.ClipType.ctIntersection, own, near)
+	if (pad.net === null || !bare.length) return bare
+	const areaOf = (paths: Paths64) => Math.abs(paths.reduce((a, p) => a + ClipperLib.Clipper.Area(p), 0))
+	const limit = areaOf(own) * WIDE_OPENING
+	const touched = near.filter(p => isPositive(p) && run(ClipperLib.ClipType.ctIntersection, own, [p]).length > 0)
+	const wide = touched.filter(p => areaOf([p]) > limit)
+	const opening = touched.filter(p => !wide.includes(p))
+	if (wide.length) for (const p of run(ClipperLib.ClipType.ctIntersection, inflate(own, WETS_ROUND * SCALE, true), wide)) opening.push(p)
+	const box: Box = [Infinity, Infinity, -Infinity, -Infinity]
+	for (const p of opening) {
+		const b = boxOf(p)
+		box[0] = Math.min(box[0], b[0]), box[1] = Math.min(box[1], b[1]), box[2] = Math.max(box[2], b[2]), box[3] = Math.max(box[3], b[3])
+	}
+	const copper = ([] as Paths64), others = ([] as Paths64)
+	for (const c of netCopper(ctx, side === "top" ? 0 : ctx.copper.length - 1).get(pad.net) ?? []) {
+		if (c.of === pad || c.box[0] > box[2] || c.box[2] < box[0] || c.box[1] > box[3] || c.box[3] < box[1]) continue
+		for (const p of c.paths()) {
+			const cut = clipToBox(p, box)
+			if (cut.length > 2) (c.of.kind === "pad" ? others : copper).push(cut)
+		}
+	}
+	if (!copper.length) return bare
+	let round = run(ClipperLib.ClipType.ctIntersection, union(copper), union(opening))
+	if (others.length) round = run(ClipperLib.ClipType.ctDifference, round, union(others))
+	const all = run(ClipperLib.ClipType.ctIntersection, union([...own, ...round]), near)
+	// (what does not touch the pad is not its solder's)
+	return all.filter(p => !isPositive(p) || run(ClipperLib.ClipType.ctIntersection, own, [p]).length > 0)
+}
+
+// The same area as outlines without holes in them: cut across at each hole.
+export function withoutHoles(paths: Paths64): Paths64 {
+	const hole = paths.find(p => !isPositive(p))
+	if (!hole) return paths
+	const b = boxOf(hole), at = Math.round((b[0] + b[2]) / 2), far = 1e9
+	const half = (x0: number, x1: number): Paths64 => [[{ X: x0, Y: -far }, { X: x1, Y: -far }, { X: x1, Y: far }, { X: x0, Y: far }]]
+	return [half(-far, at), half(at, far)].flatMap(h => withoutHoles(run(ClipperLib.ClipType.ctIntersection, paths, h)))
+}
+
+// Bare copper (wettedCopper, of any number of pads), drills cut out, as a flat face `lift` mm over it (the
+// view's world, mm). null: none.
+export function copperFace(scene: PcbScene, board: Board3d, wetted: Paths64, side: "top" | "bottom", lift: number): { positions: number[]; index: number[] } | null {
+	const ctx = context(scene, board)
+	if (!ctx.copper.length || !wetted.length) return null
+	const li = side === "top" ? 0 : ctx.copper.length - 1
+	const open = union(wetted)
+	const m = new MeshBuilder(ctx.cx, ctx.cy)
+	const z = side === "top" ? ctx.z(ctx.copper[li]!.top) + lift : ctx.z(ctx.copper[li]!.bottom) - lift
+	m.cap(difference(open, cutsNear(layerCuts(ctx, li), open)), z, side === "top")
+	return m.empty ? null : { positions: m.positions, index: m.index }
+}
+
+// The copper of each net on a layer, piece by piece with its box (clipper units), kept per board.
+interface NetPiece {
+	of: PcbObject
+	box: Box
+	paths: () => Paths64
+}
+const netPieces = new WeakMap<PcbScene, Map<number, Map<string, NetPiece[]>>>()
+function netCopper(ctx: Context, layerIndex: number): Map<string, NetPiece[]> {
+	let layers = netPieces.get(ctx.scene)
+	if (!layers) netPieces.set(ctx.scene, (layers = new Map()))
+	let nets = layers.get(layerIndex)
+	if (nets) return nets
+	layers.set(layerIndex, (nets = new Map()))
+	const key = ctx.keys[layerIndex]!
+	for (const o of ctx.scene.objects) {
+		if (o.net === null || !layersOf(ctx, o).includes(key)) continue
+		let made: Paths64 | null = null
+		const piece: NetPiece = {
+			of: o,
+			box: o.bbox.map(v => v * SCALE) as Box,
+			paths: () => {
+				if (!made) {
+					made = ([] as Paths64)
+					for (const p of o.prims) primPaths(p, made)
+				}
+				return made
+			},
+		}
+		const list = nets.get(o.net)
+		if (list) list.push(piece)
+		else nets.set(o.net, [piece])
+	}
+	return nets
+}
+
+// A ring cut to a box (Sutherland-Hodgman), its direction kept: a whole pour is far too much for clipper
+// at every pad. Pieces of it stay joined along the box's edge.
+function clipToBox(ring: Path64, box: Box): Path64 {
+	// First without the runs of corners all beyond one side of the box: most of a pour.
+	const beyond = (p: ClipperNs.IntPoint) => (p.X < box[0] ? 1 : 0) | (p.Y < box[1] ? 2 : 0) | (p.X > box[2] ? 4 : 0) | (p.Y > box[3] ? 8 : 0)
+	let pts: Path64 = []
+	const n = ring.length
+	let kept = 0, now = beyond(ring[0]!)
+	for (let i = 0; i < n; i++) {
+		const after = beyond(ring[i + 1 < n ? i + 1 : 0]!)
+		// (from the last one kept: past two in a row the line would cut across the box)
+		if (!(kept & now & after)) pts.push(ring[i]!), (kept = now)
+		now = after
+	}
+	for (let side = 0; side < 4; side++) {
+		const axis = side % 2 === 0 ? "X" : "Y", other = axis === "X" ? "Y" : "X"
+		const at = box[side]!, sign = side < 2 ? 1 : -1
+		const out: Path64 = []
+		for (let i = 0; i < pts.length; i++) {
+			const p = pts[i]!, q = pts[(i + 1) % pts.length]!
+			const pIn = (p[axis] - at) * sign >= 0, qIn = (q[axis] - at) * sign >= 0
+			if (pIn) out.push(p)
+			if (pIn !== qIn) {
+				const t = (at - p[axis]) / (q[axis] - p[axis])
+				const o = Math.round(p[other] + (q[other] - p[other]) * t)
+				out.push(axis === "X" ? pt(at / SCALE, o / SCALE) : pt(o / SCALE, at / SCALE))
+			}
+		}
+		pts = out
+		if (!pts.length) break
+	}
+	return pts
+}
+
+// Paths with their boxes, by their left edge (see cutsNear), kept for each list of paths.
+const boxes = new WeakMap<Paths64, Pick<LayerCuts, "cuts" | "widest">>()
+function boxed(paths: Paths64) {
+	let known = boxes.get(paths)
+	if (!known) {
+		const cuts = paths.map(path => ({ path, box: boxOf(path) })).sort((a, b) => a.box[0] - b.box[0])
+		boxes.set(paths, (known = { cuts, widest: cuts.reduce((w, c) => Math.max(w, c.box[2] - c.box[0]), 0) }))
+	}
+	return known
+}
+
 // The cuts whose boxes meet one of the paths' boxes: the only ones that can cut them.
-function cutsNear({ cuts, widest }: LayerCuts, paths: Paths64): Paths64 {
+function cutsNear({ cuts, widest }: Pick<LayerCuts, "cuts" | "widest">, paths: Paths64): Paths64 {
 	const near = new Set<number>()
 	for (const path of paths) {
 		const [x0, y0, x1, y1] = boxOf(path)

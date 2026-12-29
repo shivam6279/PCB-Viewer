@@ -143,6 +143,12 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   comparing what is drawn (`Fingerprint`; not `material.version`, which three.js raises every frame on see-through two-sided
   ones). Which of a part's colours are metal: `metal.ts` (pure;
   by colour, share of the part, its other colours, kind of part), written on the model's corners once. The depth is drawn in its own pass: resolving a multisampled depth cost 25 ms of a 4K frame on Direct3D.
+- Solder (`solder.ts`, the Solder button; off at first, built when first shown): every soldered pad gets a flat layer over
+  its bare copper, and a joint where the part's own model reaches it. Bare copper (`wettedCopper`): the pad and its net's
+  other copper showing in its mask opening (10 mil round it if the opening is a wide one). Through-hole: the pin cut across at
+  the joint's height. Surface mount: a height over a grid of that copper, falling away from the metal down at it (undersides
+  and walls; metal or plastic by `metal.ts`), as high as each wall's own metal goes; not up a wall that runs over several
+  pins' pads (a body drawn without terminals) or stands on another metal (a lens). No part is named; no model: flat only.
 - STEP export (`src/3d/step-export/`, `exportStep` in the 3D worker): doc-bar Export STEP opens
   `StepExportPanel.tsx` docked on the right of the 3D view (settings in `store.stepDraft`, null = closed).
   While open the view shows the export itself: `exportPreview` (the same `outerLayers` and heights as the

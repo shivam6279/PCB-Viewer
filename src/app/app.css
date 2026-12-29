@@ -239,6 +239,10 @@ button { font: inherit; color: inherit; }
 .projection-toggle button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .projection-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 13px; background: var(--accent); transition: transform 0.2s cubic-bezier(0.3, 0.7, 0.4, 1); }
 .projection-toggle[data-value="orthographic"] .projection-thumb, .look-toggle[data-value="realistic"] .projection-thumb { transform: translateX(100%); }
+.solder-toggle { border: 3px solid transparent; padding: 5px 14px; border-radius: 16px; background: rgba(40, 40, 40, 0.82); background-clip: border-box; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); backdrop-filter: blur(4px); color: var(--text-dim); font: inherit; font-size: var(--font-size-ui); cursor: pointer; transition: color 0.18s ease, background-color 0.18s ease; }
+.solder-toggle:hover { color: var(--text); }
+.solder-toggle[aria-pressed="true"] { background-color: var(--accent); color: #fff; }
+.solder-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .copper-bar { position: absolute; z-index: 3; top: 54px; left: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; pointer-events: none; transition: left 0.15s ease; }
 .copper-bar.shifted { left: 251px; }
 .copper-bar > * { pointer-events: auto; }

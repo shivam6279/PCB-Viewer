@@ -1,17 +1,21 @@
 // Solder joints, as triangle meshes in the 3D view's world (mm, z = 0 at the board's top surface):
 // solder over the whole of every pad a part is soldered to, rising up the pin or termination. A
 // through-hole part's pins and an SMD part's terminations (end caps, gull-wing feet, no-lead
-// terminals) are found in the part's own model: whatever of it passes through the hole, or rests on
-// the pad.
+// terminals, the metal lining of a crystal's corner notches) are found in the part's own model: whatever of
+// it passes through the hole, or the metal of it that is down at the pad.
+// Every soldered pad also gets a flat layer of solder over its bare copper, so it has solder's colour
+// where no joint can be shaped (no model, a slot, a ball grid, a model that does not reach the board).
 // The pins are found in the parts' own models, not named: a through-hole pin is whatever of the part
-// passes through the plated hole; a chip's termination is the end of the part over its pad.
+// passes through the plated hole; metal is told from plastic as the Realistic look does (metal.ts).
 // Pure apart from three.js maths: no DOM.
+import earcut from "earcut"
 import * as THREE from "three"
 import type { PcbObject, PcbScene } from "../pcb/scene"
 import type { Board3d, Board3dBody } from "./board3d"
-import { primPaths, SCALE } from "./board-geometry"
+import { copperFace, SCALE, wettedCopper, withoutHoles } from "./board-geometry"
 import { bodyMatrix } from "./components"
 import { MM, type BoardFrame } from "./frame"
+import { finishes, partKind, type PartColor } from "./metal"
 import type { StepMesh } from "./step-mesh"
 
 export interface SolderMesh {
@@ -30,6 +34,11 @@ class Builder {
 	quad(a: number, b: number, c: number, d: number) {
 		this.index.push(a, b, c, a, c, d)
 	}
+	add(mesh: { positions: number[]; index: number[] }) {
+		const first = this.positions.length / 3
+		for (const v of mesh.positions) this.positions.push(v)
+		for (const i of mesh.index) this.index.push(first + i)
+	}
 }
 
 export function buildSolder(scene: PcbScene, board: Board3d, models: Map<string, StepMesh | null>, frame: BoardFrame): SolderMesh[] {
@@ -46,194 +55,620 @@ export function buildSolder(scene: PcbScene, board: Board3d, models: Map<string,
 	const bodiesOf = new Map<number, Board3dBody[]>()
 	for (const b of board.bodies) if (b.component !== null && b.model) bodiesOf.set(b.component, [...(bodiesOf.get(b.component) ?? []), b])
 
+	const pasted = pasteOver(scene)
 	const out: SolderMesh[] = []
 	for (const [component, pads] of padsOf) {
-		const bodies = bodiesOf.get(component)
-		if (!bodies) continue
-		const through = pads.filter(p => !p.pad?.smd && p.pad?.plated && p.holes[0]?.t === "circle")
+		const side = scene.components[component]?.side ?? "top"
+		const plated = pads.filter(p => !p.pad?.smd && p.pad?.plated)
+		const through = plated.filter(p => (p.holes[0]?.t === "circle" || p.holes[0]?.t === "seg"))
+		const smd = pads.filter(p => p.pad?.smd && p.layer === (side === "top" ? "TOP" : "BOTTOM"))
 		// A ball grid's balls are its solder.
-		const smd = pads.filter(p => p.pad?.smd)
 		const ballGrid = smd.length >= 9 && smd.every(p => p.pad?.shape === "Round")
 		const soldered = ballGrid ? [] : smd
-		if (!through.length && !soldered.length) continue
-		const part = worldPart(bodies, models, frame)
-		if (!part.points.length) continue
+		const part = worldPart(bodiesOf.get(component) ?? [], models, frame, scene.components[component]?.designator ?? "")
 		const m = new Builder()
-		const side = scene.components[component]?.side ?? "top"
-		for (const pad of through) throughHoleFillets(m, pad, part.points, toWorld, side, topZ, bottomZ, thickness)
-		// A two-terminal chip's joints climb its end caps; an IC's stay about a lead's thickness high.
-		const chip = smd.length === 2 && pads.length === 2
+		// Each pad's copper that solder wets (the pad and the bare copper round it), on each side.
+		const known = { top: new Map<PcbObject, Paths>(), bottom: new Map<PcbObject, Paths>() }
+		const wets = (pad: PcbObject, s: "top" | "bottom") => {
+			let copper = known[s].get(pad)
+			if (!copper) known[s].set(pad, (copper = wettedCopper(scene, board, pad, s)))
+			return copper
+		}
+		const joined = new Set<PcbObject>() // the pads the part's own model reaches
+		const pins = through.length ? pinTriangles(part, side, thickness) : []
+		for (const pad of through) if (throughHoleFillets(m, pad, wets, part.points, pins, toWorld, side, topZ, bottomZ, thickness)) joined.add(pad)
 		const base = side === "top" ? topZ : bottomZ, dir = side === "top" ? 1 : -1
-		const low = soldered.length ? lowTriangles(part, base, dir) : []
-		for (const pad of soldered) smdJoint(m, pad, part, low, toWorld, base, dir, chip)
+		if (soldered.length && part.index.length) {
+			const near = trianglesNear(part, base, dir, soldered, toWorld)
+			for (const pad of soldered) if (smdJoint(m, pad, wets(pad, side), near, toWorld)) joined.add(pad)
+		}
+		const all = pads.filter(p => joined.has(p) || isSoldered(p, pads, pasted))
+		for (const s of ["top", "bottom"] as const) {
+			const face = copperFace(scene, board, all.filter(p => !p.pad?.smd || p.layer === (s === "top" ? "TOP" : "BOTTOM")).flatMap(p => wets(p, s)), s, FILM)
+			if (face) m.add(face)
+		}
 		if (m.index.length) out.push({ component, positions: new Float32Array(m.positions), index: new Uint32Array(m.index) })
 	}
 	return out
 }
 
-// A part's models placed on the board: every vertex (mm, flat x,y,z) and the triangles over them.
+const FILM = 0.015 // mm over the copper: the flat layer, just under the joints' thinnest
+const VIA_HOLE = 20 // mils: a smaller hole in a surface-mount pad is a thermal via, not a pin's
+
+// Whether a part's pad is soldered, going by the board alone (its model does not reach the pad, or there
+// is none): a surface-mount pad with solder paste on it, a plated hole for a pin. Not where all the
+// part's pads are one and the same (a fiducial, a test point, a mounting hole).
+function isSoldered(pad: PcbObject, pads: PcbObject[], pasted: (pad: PcbObject) => boolean): boolean {
+	const name = pad.pad?.name
+	if (pads.every(p => p.pad?.name === name)) return false
+	if (pad.pad?.smd) return pasted(pad)
+	return !!pad.pad?.plated && !(pad.pad.holeSize < VIA_HOLE && pads.some(p => p.pad?.smd && p.pad.name === name))
+}
+
+// Whether a surface-mount pad has solder paste: an opening of its own, or one drawn over it on the paste
+// layer (a big pad under a chip is often pasted in pieces).
+function pasteOver(scene: PcbScene): (pad: PcbObject) => boolean {
+	const drawn = scene.objects.filter(o => o.layer === "TOPPASTE" || o.layer === "BOTTOMPASTE")
+	return pad => {
+		if (pad.layer !== "TOP" && pad.layer !== "BOTTOM") return false
+		const own = pad.paste?.[pad.layer === "TOP" ? "top" : "bottom"]
+		if (own !== null && own !== undefined) return true
+		const [x0, y0, x1, y1] = pad.bbox
+		return drawn.some(o => {
+			const x = (o.bbox[0] + o.bbox[2]) / 2, y = (o.bbox[1] + o.bbox[3]) / 2
+			return o.layer === `${pad.layer}PASTE` && x > x0 && x < x1 && y > y0 && y < y1
+		})
+	}
+}
+
+// A part's models placed on the board: every vertex (mm, flat x,y,z), the triangles over them, and each
+// triangle's colour (numbered over the whole part, with whether it is a metal's).
 interface Part {
 	points: number[]
 	index: number[]
+	color: number[]
+	metal: boolean[] // by colour
 }
 
-function worldPart(bodies: Board3dBody[], models: Map<string, StepMesh | null>, frame: BoardFrame): Part {
-	const points: number[] = []
-	const index: number[] = []
+function worldPart(bodies: Board3dBody[], models: Map<string, StepMesh | null>, frame: BoardFrame, designator: string): Part {
+	const part: Part = { points: [], index: [], color: [], metal: [] }
 	const v = new THREE.Vector3()
 	for (const b of bodies) {
 		const mesh = b.model ? models.get(b.model) : null
 		if (!mesh) continue
-		const first = points.length / 3
+		const first = part.points.length / 3
 		const matrix = bodyMatrix(b, frame)
 		const p = mesh.positions
 		for (let i = 0; i + 2 < p.length; i += 3) {
 			v.set(p[i]!, p[i + 1]!, p[i + 2]!).applyMatrix4(matrix)
-			points.push(v.x, v.y, v.z)
+			part.points.push(v.x, v.y, v.z)
 		}
-		for (const k of mesh.index) index.push(first + k)
+		for (const k of mesh.index) part.index.push(first + k)
+		const { of, metal } = colorsOf(mesh, designator)
+		const offset = part.metal.length
+		for (const c of of) part.color.push(offset + c)
+		for (const m of metal) part.metal.push(m)
 	}
-	return { points, index }
+	return part
 }
 
-// A pad's outline (mm, flat x,y).
-function padOutline(pad: PcbObject, toWorld: (x: number, y: number) => [number, number]): number[] {
-	const paths: { X: number; Y: number }[][] = []
-	for (const p of pad.prims) primPaths(p, paths)
-	return paths.flatMap(ring => ring.flatMap(q => toWorld(q.X / SCALE, q.Y / SCALE)))
+// A model's colours: which each triangle has, and which are metal; worked out once per model and kind of part.
+const modelColors = new WeakMap<StepMesh, Map<string, { of: Uint16Array; metal: boolean[] }>>()
+function colorsOf(mesh: StepMesh, designator: string) {
+	const kind = partKind(designator)
+	let byKind = modelColors.get(mesh)
+	if (!byKind) modelColors.set(mesh, (byKind = new Map()))
+	const known = byKind.get(kind)
+	if (known) return known
+	const { positions: p, index, colors } = mesh
+	const of = new Uint16Array(index.length / 3)
+	const numbers = new Map<number, number>()
+	const list: (PartColor & { share: number })[] = []
+	const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+	let whole = 0
+	for (let i = 0; i < p.length; i++) (lo[i % 3] = Math.min(lo[i % 3]!, p[i]!)), (hi[i % 3] = Math.max(hi[i % 3]!, p[i]!))
+	for (let t = 0; t < of.length; t++) {
+		const [a, b, c] = [index[t * 3]!, index[t * 3 + 1]!, index[t * 3 + 2]!]
+		const [r = 0, g = 0, bl = 0, alpha = 0] = colors ? colors.subarray(a * 4, a * 4 + 4) : []
+		const key = alpha ? (r << 16) | (g << 8) | bl : -1
+		let n = numbers.get(key)
+		if (n === undefined) {
+			numbers.set(key, (n = list.length))
+			// (the file's colours are linear, see stepGeometry)
+			list.push({ rgb: alpha ? [r / 255, g / 255, bl / 255] : [0, 0, 0], share: 0 })
+		}
+		of[t] = n
+		const ux = p[b * 3]! - p[a * 3]!, uy = p[b * 3 + 1]! - p[a * 3 + 1]!, uz = p[b * 3 + 2]! - p[a * 3 + 2]!
+		const vx = p[c * 3]! - p[a * 3]!, vy = p[c * 3 + 1]! - p[a * 3 + 1]!, vz = p[c * 3 + 2]! - p[a * 3 + 2]!
+		const area = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+		list[n]!.share += area
+		whole += area
+	}
+	for (const c of list) c.share /= whole || 1
+	const found = { of, metal: finishes(list, kind, Math.hypot(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!)).map(f => f === "metal") }
+	byKind.set(kind, found)
+	return found
 }
+
+type Paths = ReturnType<typeof wettedCopper>
+
+// Copper outlines in a frame on the board (mm).
+const ringsOf = (paths: Paths, local: Local, toWorld: (x: number, y: number) => [number, number]) =>
+	paths.map(ring => pairs(toLocal(local, ring.flatMap(q => toWorld(q.X / SCALE, q.Y / SCALE))))).filter(r => r.length > 2)
 
 // A through-hole pin's joints: on the far side from the part (where it is soldered), solder over the
-// whole pad rising up the pin's protruding end (a low dome over a pin that is flush); on the part's
-// side, a thinner joint where the solder wicked through.
+// whole pad rising up the pin's protruding end (closed over a pin that is flush); on the part's side, a
+// thinner joint where the solder wicked through. Each fits the pin as it is where the joint meets it
+// (square, flat, round, off the hole's middle), closed right across, so no gap is left round the pin.
+const WICKED = 0.18 // mm: the joint on the part's side
+
 function throughHoleFillets(
 	m: Builder,
 	pad: PcbObject,
+	wets: (pad: PcbObject, side: "top" | "bottom") => Paths,
 	points: number[],
+	pins: number[][],
 	toWorld: (x: number, y: number) => [number, number],
 	side: "top" | "bottom",
 	topZ: number,
 	bottomZ: number,
 	thickness: number,
-) {
+): boolean {
+	// The hole's middle line (a round hole: a point) and radius.
 	const hole = pad.holes[0]!
-	if (hole.t !== "circle") return
-	const [cx, cy] = toWorld(hole.x, hole.y)
-	const holeR = hole.r * MM
+	if (hole.t !== "circle" && hole.t !== "seg") return false
+	const [ax, ay] = hole.t === "circle" ? toWorld(hole.x, hole.y) : toWorld(hole.x1, hole.y1)
+	const [bx, by] = hole.t === "circle" ? [ax, ay] : toWorld(hole.x2, hole.y2)
+	const holeR = (hole.t === "circle" ? hole.r : hole.w / 2) * MM
+	const long = (bx - ax) ** 2 + (by - ay) ** 2
+	const inHole = (x: number, y: number) => {
+		const t = long ? Math.min(Math.max(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / long, 0), 1) : 0
+		return Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay)) <= holeR * 1.02
+	}
 	// The pin: the part's geometry inside the hole, below the part's side of the board.
-	let pinR = 0, tip = side === "top" ? Infinity : -Infinity, inside = 0
+	const local = { ox: (ax + bx) / 2, oy: (ay + by) / 2, ax: 1, ay: 0 }
+	const found: number[] = []
+	let tip = side === "top" ? Infinity : -Infinity
 	for (let i = 0; i < points.length; i += 3) {
 		const x = points[i]!, y = points[i + 1]!, z = points[i + 2]!
-		const d = Math.hypot(x - cx, y - cy)
-		if (d > holeR * 1.02) continue
 		if (side === "top" ? z > -0.05 : z < -thickness + 0.05) continue
-		inside++
-		pinR = Math.max(pinR, d)
+		if (!inHole(x, y)) continue
+		found.push(x, y)
 		tip = side === "top" ? Math.min(tip, z) : Math.max(tip, z)
 	}
-	if (inside < 2 || pinR < 0.05) return
-	const local = { ox: cx, oy: cy, ax: 1, ay: 0 }
-	const poly = hull(toLocal(local, padOutline(pad, toWorld)))
-	if (poly.length < 3) return
-	const term: Termination = { t: "circle", r: pinR }
+	const whole = hull(toLocal(local, found))
+	if (!whole.some(p => Math.hypot(p[0] - whole[0]![0], p[1] - whole[0]![1]) > 0.05)) return false
+	const copper = { top: ringsOf(wets(pad, "top"), local, toWorld), bottom: ringsOf(wets(pad, "bottom"), local, toWorld) }
+	if (!copper.top.length && !copper.bottom.length) return false
+	// The pin cut across at the first of the heights where it can be; else its outline as a whole.
+	const pinAt = (...heights: number[]) => {
+		for (const z of heights) {
+			const cut = hull(toLocal(local, section(pins, z, inHole)))
+			if (cut.length >= 3 && ringArea(cut) > 0.005) return cut
+		}
+		return whole.length >= 3 && ringArea(whole) > 0.005 ? whole : null
+	}
+	const fit = (pin: [number, number][] | null, height: number, z: number, dir: number) => {
+		const rings = copper[dir > 0 ? "top" : "bottom"]
+		if (!rings.length) return
+		const term: Termination = pin ? { t: "poly", ring: pin } : { t: "circle", r: 0.05 }
+		const centre: [number, number] = pin ? [pin.reduce((a, p) => a + p[0], 0) / pin.length, pin.reduce((a, p) => a + p[1], 0) / pin.length] : [0, 0]
+		joint(m, local, rings, term, centre, height, z, dir)
+	}
 	const far = side === "top" ? { z: bottomZ, dir: -1 } : { z: topZ, dir: 1 }
 	const protrusion = (tip - far.z) * far.dir
-	const flush = protrusion <= 0.1
-	const height = flush ? 0.15 : Math.min(Math.max(protrusion * 0.7, 0.2), 1.2)
-	// A flush pin is covered: the joint domes over it (its middle a plateau at the joint's height).
-	joint(m, local, poly, flush ? { t: "circle", r: 0 } : term, [0, 0], () => height, far.z, far.dir)
+	const height = protrusion <= 0.1 ? 0.15 : Math.min(Math.max(protrusion * 0.7, Math.min(0.2, protrusion)), 1.2)
+	fit(pinAt(...(protrusion <= 0.1 ? [] : [far.z + far.dir * height * 0.98, far.z]), tip - far.dir * 0.05), height, far.z, far.dir)
 	const near = side === "top" ? { z: topZ, dir: 1 } : { z: bottomZ, dir: -1 }
-	joint(m, local, poly, term, [0, 0], () => 0.18, near.z, near.dir)
+	fit(pinAt(near.z + near.dir * WICKED, near.z - near.dir * 0.05, near.z - near.dir * 0.3), WICKED, near.z, near.dir)
+	return true
 }
 
-// An SMD pad's joint: where the part rests on the pad (an end cap, a gull-wing foot, a no-lead
-// terminal: whatever of its model lies just over the copper), and solder over the rest of the pad
-// rising evenly all round it. The contact is found on a grid over the pad, the model's triangles
-// tested within a thin band above the copper.
-const BAND = 0.3 // mm above the copper that counts as resting on it
-const GRID = 24 // samples across the pad each way
-const LEAD = 0.15 // mm: how high an IC's joint climbs (about a lead's thickness)
-
-// The part's triangles that reach down to the copper (most of a model is its body, well above it):
-// each as its three corners, x, y and height above the copper.
-function lowTriangles(part: Part, base: number, dir: number): number[][] {
+// The part's triangles that reach into the board or past it, from just above the part's side: the pins'
+// (each as its three corners, x, y, z).
+function pinTriangles(part: Part, side: "top" | "bottom", thickness: number): number[][] {
 	const out: number[][] = []
-	const pts = part.points, idx = part.index
-	for (let t = 0; t + 2 < idx.length; t += 3) {
+	const { points, index } = part
+	for (let t = 0; t + 2 < index.length; t += 3) {
 		const tri: number[] = []
-		for (let k = 0; k < 3; k++) {
-			const i = idx[t + k]! * 3
-			tri.push(pts[i]!, pts[i + 1]!, (pts[i + 2]! - base) * dir)
-		}
-		if (Math.min(tri[2]!, tri[5]!, tri[8]!) > BAND || Math.max(tri[2]!, tri[5]!, tri[8]!) < -0.1) continue
-		out.push(tri)
+		for (let k = 0; k < 3; k++) for (let c = 0; c < 3; c++) tri.push(points[index[t + k]! * 3 + c]!)
+		if (side === "top" ? Math.min(tri[2]!, tri[5]!, tri[8]!) < WICKED + 0.1 : Math.max(tri[2]!, tri[5]!, tri[8]!) > -thickness - WICKED - 0.1) out.push(tri)
 	}
 	return out
 }
 
-function smdJoint(m: Builder, pad: PcbObject, part: Part, low: number[][], toWorld: (x: number, y: number) => [number, number], base: number, dir: number, chip: boolean) {
-	const [px, py] = toWorld(pad.at[0], pad.at[1])
-	const a = ((pad.pad?.rotation ?? 0) * Math.PI) / 180
-	const local: Local = { ox: px, oy: py, ax: Math.cos(a), ay: Math.sin(a) }
-	const poly = hull(toLocal(local, padOutline(pad, toWorld)))
-	if (poly.length < 3) return
-	const s0 = Math.min(...poly.map(p => p[0])), s1 = Math.max(...poly.map(p => p[0]))
-	const w0 = Math.min(...poly.map(p => p[1])), w1 = Math.max(...poly.map(p => p[1]))
-	const ds = (s1 - s0) / GRID, dw = (w1 - w0) / GRID
-	// Which of the grid's samples over the pad the part rests on: each low triangle, taken into the
-	// pad's frame, marks the samples under it whose height there lies within the band.
-	const covered = new Uint8Array((GRID + 1) * (GRID + 1))
-	for (const tri of low) {
-		const [as, aw] = toLocal(local, [tri[0]!, tri[1]!]) as [number, number]
-		const [bs, bw] = toLocal(local, [tri[3]!, tri[4]!]) as [number, number]
-		const [cs, cw] = toLocal(local, [tri[6]!, tri[7]!]) as [number, number]
-		const i0 = Math.max(0, Math.ceil((Math.min(as, bs, cs) - s0) / ds)), i1 = Math.min(GRID, Math.floor((Math.max(as, bs, cs) - s0) / ds))
-		const j0 = Math.max(0, Math.ceil((Math.min(aw, bw, cw) - w0) / dw)), j1 = Math.min(GRID, Math.floor((Math.max(aw, bw, cw) - w0) / dw))
-		if (i0 > i1 || j0 > j1) continue
-		const det = (bw - cw) * (as - cs) + (cs - bs) * (aw - cw)
-		if (Math.abs(det) < 1e-12) continue
-		for (let i = i0; i <= i1; i++)
-			for (let j = j0; j <= j1; j++) {
-				const k = i * (GRID + 1) + j
-				if (covered[k]) continue
-				const x = s0 + i * ds, y = w0 + j * dw
-				const l1 = ((bw - cw) * (x - cs) + (cs - bs) * (y - cw)) / det
-				const l2 = ((cw - aw) * (x - cs) + (as - cs) * (y - cw)) / det
-				const l3 = 1 - l1 - l2
-				if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) continue
-				const z = l1 * tri[2]! + l2 * tri[5]! + l3 * tri[8]!
-				if (z > -0.1 && z < BAND) covered[k] = 1
-			}
-	}
-	// The contact: the covered samples' extent, out to half a cell.
-	let cs0 = Infinity, cs1 = -Infinity, cw0 = Infinity, cw1 = -Infinity, count = 0
-	for (let i = 0; i <= GRID; i++)
-		for (let j = 0; j <= GRID; j++) {
-			if (!covered[i * (GRID + 1) + j]) continue
-			const sv = s0 + i * ds, wv = w0 + j * dw
-			count++
-			cs0 = Math.min(cs0, sv - ds / 2)
-			cs1 = Math.max(cs1, sv + ds / 2)
-			cw0 = Math.min(cw0, wv - dw / 2)
-			cw1 = Math.max(cw1, wv + dw / 2)
+// Where triangles cross the height z inside a hole (flat x, y).
+function section(tris: number[][], z: number, inHole: (x: number, y: number) => boolean): number[] {
+	const out: number[] = []
+	for (const t of tris) {
+		for (let k = 0; k < 3; k++) {
+			const p = k * 3, q = ((k + 1) % 3) * 3
+			const dp = t[p + 2]! - z, dq = t[q + 2]! - z
+			if (dp > 0 === dq > 0) continue
+			const u = dp / (dp - dq)
+			const x = t[p]! + (t[q]! - t[p]!) * u, y = t[p + 1]! + (t[q + 1]! - t[p + 1]!) * u
+			if (inHole(x, y)) out.push(x, y)
 		}
-	if (count < 2) return // nothing of the part rests on this pad
-	const term: Termination = { t: "rect", s0: cs0, s1: cs1, w0: cw0, w1: cw1 }
-	// A point under the contact and inside the pad, to fan out from.
-	const centre: [number, number] = [(Math.max(cs0, s0) + Math.min(cs1, s1)) / 2, (Math.max(cw0, w0) + Math.min(cw1, w1)) / 2]
-	// A chip's end cap: up to 40% of the part's height; an IC lead: about its thickness.
-	let h = LEAD
-	if (chip) {
-		let top = 0
-		const r = Math.hypot(s1 - s0, w1 - w0)
-		for (let i = 0; i + 2 < part.points.length; i += 3)
-			if (Math.hypot(part.points[i]! - px, part.points[i + 1]! - py) < r) top = Math.max(top, (part.points[i + 2]! - base) * dir)
-		h = Math.min(Math.max(top * 0.4, 0.05), 1)
 	}
-	joint(m, local, poly, term, centre, () => h, base, dir)
+	return out
 }
 
-// --- the joint's surface -----------------------------------------------------------------------
+function ringArea(ring: [number, number][]): number {
+	return ring.reduce((a, p, i) => a + p[0] * ring[(i + 1) % ring.length]![1] - ring[(i + 1) % ring.length]![0] * p[1], 0) / 2
+}
+
+// --- surface-mount joints ----------------------------------------------------------------------
+//
+// The solder over a pad is a height over a fine grid of it. First, where the part can be wetted there: the
+// undersides of its metal that are down at the pad (one, several, of any shape) and its metal walls that
+// start there (a lead's sides, an end cap, the lined notch in a crystal's corner), each wall with how high
+// its metal goes. Plastic, however close it is to the board, does not count. Then from each place the
+// nearest of those: the solder is as high there as it climbs that wall, and falls in a hollow curve to a
+// thin layer at the pad's edge. It runs on under and into the metal, so none is left with a gap to it.
+
+const REACH = 0.3 // mm over the copper: metal higher than this is not down at the pad
+const TOUCH = 0.04 // mm over the lowest of the metal: still resting on the solder
+const START = 0.15 // mm over that: a wall that starts lower is wetted
+const NO_WALL = 0.1 // mm: how high the solder stands at a contact with no wall to climb
+const CELL = 0.05 // mm, the grid's
+const OVERHANG = 0.1 // mm past the copper's edge that metal still counts
+
+// How high solder climbs a metal wall so high (mm): nearly all of a lead's, part of an end cap's.
+const climb = (wall: number) => (wall <= 0.3 ? 0.92 * wall : Math.min(Math.max(0.276, 0.4 * wall), 1))
+
+// The part's triangles by place (a coarse grid over the board): each its corners (x, y, height over the
+// copper) and colour.
+interface Near {
+	tris: Float64Array // 9 a triangle
+	color: number[]
+	metal: boolean[]
+	body(t: number): boolean // a wall that runs over pads of different pins, so no pin's
+	at(x0: number, y0: number, x1: number, y1: number): Set<number>
+	base: number
+	dir: number
+}
+
+function trianglesNear(part: Part, base: number, dir: number, pads: PcbObject[], toWorld: (x: number, y: number) => [number, number]): Near {
+	const { points, index } = part
+	const kept: number[] = [], color: number[] = []
+	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+	for (let t = 0; t + 2 < index.length; t += 3) {
+		const z = (k: number) => (points[index[t + k]! * 3 + 2]! - base) * dir
+		if (Math.min(z(0), z(1), z(2)) > REACH || Math.max(z(0), z(1), z(2)) < -0.1) continue // (a wall not starting this low is not wetted)
+		for (let k = 0; k < 3; k++) {
+			const i = index[t + k]! * 3, x = points[i]!, y = points[i + 1]!
+			kept.push(x, y, z(k))
+			x0 = Math.min(x0, x), y0 = Math.min(y0, y), x1 = Math.max(x1, x), y1 = Math.max(y1, y)
+		}
+		color.push(part.color[t / 3]!)
+	}
+	const tris = new Float64Array(kept)
+	const N = 32, w = (x1 - x0) / N || 1, h = (y1 - y0) / N || 1
+	const buckets: number[][] = Array.from({ length: N * N }, () => [])
+	const span = (a: number, b: number, from: number, step: number): [number, number] => [Math.min(N - 1, Math.max(0, Math.floor((a - from) / step))), Math.min(N - 1, Math.floor((b - from) / step))]
+	const each = (bx0: number, by0: number, bx1: number, by1: number, f: (bucket: number[]) => void) => {
+		const [i0, i1] = span(bx0, bx1, x0, w), [j0, j1] = span(by0, by1, y0, h)
+		for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) f(buckets[i * N + j]!)
+	}
+	for (let t = 0; t < color.length; t++) {
+		const [ax, ay, , bx, by, , cx, cy] = tris.subarray(t * 9, t * 9 + 9) as unknown as number[]
+		each(Math.min(ax!, bx!, cx!), Math.min(ay!, by!, cy!), Math.max(ax!, bx!, cx!), Math.max(ay!, by!, cy!), b => b.push(t))
+	}
+	const boxes = pads.map(p => {
+		const [ax, ay] = toWorld(p.bbox[0], p.bbox[1]), [bx, by] = toWorld(p.bbox[2], p.bbox[3])
+		return { p, box: [ax, ay, bx, by] as const }
+	})
+	const asked = new Map<number, boolean>()
+	const runsOver = (t: number) => {
+		const c = tris.subarray(t * 9, t * 9 + 9)
+		// (its longest side seen from above: a wall is hardly wider than that)
+		let long = 0, line: [number, number, number, number] = [0, 0, 0, 0]
+		for (const [a, b] of [[0, 3], [3, 6], [6, 0]] as const) {
+			const d = Math.hypot(c[b]! - c[a]!, c[b + 1]! - c[a + 1]!)
+			if (d > long) (long = d), (line = [c[a]!, c[a + 1]!, c[b]!, c[b + 1]!])
+		}
+		if (long < 0.3) return false
+		const over = boxes.filter(b => crosses(line, b.box)).map(b => b.p)
+		return over.some(p => p.pad?.name !== over[0]!.pad?.name && (p.net === null || p.net !== over[0]!.net))
+	}
+	const body = (t: number) => {
+		let is = asked.get(t)
+		if (is === undefined) asked.set(t, (is = runsOver(t)))
+		return is
+	}
+	return {
+		tris, color, metal: part.metal, body, base, dir,
+		at(...box) {
+			const out = new Set<number>()
+			each(...box, b => { for (const t of b) out.add(t) })
+			return out
+		},
+	}
+}
+
+// Whether a line goes over a box.
+function crosses([ax, ay, bx, by]: [number, number, number, number], box: readonly [number, number, number, number]): boolean {
+	let from = 0, to = 1
+	for (const [a, d, lo, hi] of [[ax, bx - ax, box[0], box[2]], [ay, by - ay, box[1], box[3]]] as const) {
+		if (Math.abs(d) < 1e-9) {
+			if (a < lo || a > hi) return false
+			continue
+		}
+		const u = (lo - a) / d, v = (hi - a) / d
+		from = Math.max(from, Math.min(u, v))
+		to = Math.min(to, Math.max(u, v))
+	}
+	return from < to
+}
+
+// An SMD pad's joint; false: none of the part is down at the pad.
+function smdJoint(m: Builder, pad: PcbObject, copper: Paths, near: Near, toWorld: (x: number, y: number) => [number, number]): boolean {
+	const a = ((pad.pad?.rotation ?? 0) * Math.PI) / 180
+	const [px, py] = toWorld(pad.at[0], pad.at[1])
+	const local: Local = { ox: px, oy: py, ax: Math.cos(a), ay: Math.sin(a) }
+	const edges = ringsOf(copper, local, toWorld)
+	if (!edges.length) return false
+	const all = edges.flat()
+	const x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0]))
+	const y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]))
+	const nx = Math.min(Math.max(Math.ceil((x1 - x0) / CELL), 14), 48), ny = Math.min(Math.max(Math.ceil((y1 - y0) / CELL), 14), 48)
+	const g: Grid = { x0, y0, dx: (x1 - x0) / nx, dy: (y1 - y0) / ny, nx, ny }
+	const wet = wetted(g, near, local, edges, [x0, y0, x1, y1])
+	if (!wet) return false
+	for (const ring of ringsOf(withoutHoles(copper), local, toWorld)) solderSurface(m, local, ring, edges, g, wet, near.base, near.dir)
+	return true
+}
+
+interface Grid {
+	x0: number
+	y0: number
+	dx: number
+	dy: number
+	nx: number
+	ny: number // cells; one more place each way
+}
+
+// How high the solder stands where the part is wetted, by place on the grid; 0: not wetted there.
+// null: nowhere.
+function wetted(g: Grid, near: Near, local: Local, edges: [number, number][][], [x0, y0, x1, y1]: [number, number, number, number]): Float64Array | null {
+	const row = g.nx + 1, places = row * (g.ny + 1)
+	const corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => fromLocal(local, x!, y!))
+	const found = near.at(Math.min(...corners.map(c => c[0])), Math.min(...corners.map(c => c[1])), Math.max(...corners.map(c => c[0])), Math.max(...corners.map(c => c[1])))
+	const local3 = (t: number) => {
+		const c = near.tris.subarray(t * 9, t * 9 + 9)
+		const [ax, ay, bx, by, cx, cy] = toLocal(local, [c[0]!, c[1]!, c[3]!, c[4]!, c[6]!, c[7]!]) as [number, number, number, number, number, number]
+		return { ax, ay, az: c[2]!, bx, by, bz: c[5]!, cx, cy, cz: c[8]! }
+	}
+	// The undersides: at each place, the lowest metal and the lowest of anything.
+	const low = [new Float64Array(places).fill(Infinity), new Float64Array(places).fill(Infinity)] as const // [anything, metal]
+	const lowest = new Int32Array(places).fill(-1) // that metal's colour
+	for (const t of found) {
+		const { ax, ay, az, bx, by, bz, cx, cy, cz } = local3(t)
+		const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+		if (Math.abs(det) < 1e-9) continue
+		const i0 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - x0) / g.dx)), i1 = Math.min(g.nx, Math.floor((Math.max(ax, bx, cx) - x0) / g.dx))
+		const j0 = Math.max(0, Math.ceil((Math.min(ay, by, cy) - y0) / g.dy)), j1 = Math.min(g.ny, Math.floor((Math.max(ay, by, cy) - y0) / g.dy))
+		const metal = near.metal[near.color[t]!]
+		for (let j = j0; j <= j1; j++)
+			for (let i = i0; i <= i1; i++) {
+				const x = x0 + i * g.dx, y = y0 + j * g.dy
+				const l1 = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det, l2 = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det, l3 = 1 - l1 - l2
+				if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) continue
+				const z = l1 * az + l2 * bz + l3 * cz, k = j * row + i
+				if (z < -0.1 || z > REACH) continue
+				if (z < low[0][k]!) low[0][k] = z
+				if (metal && z < low[1][k]!) (low[1][k] = z), (lowest[k] = near.color[t]!)
+			}
+	}
+	// The walls: at each place, the pieces of wall there, each from how low to how high and of what colour.
+	const pieces = new Map<number, [from: number, to: number, color: number][]>()
+	const here = new Map<number, [number, number, number]>()
+	const step = Math.min(g.dx, g.dy) * 0.7
+	for (const t of found) {
+		const c = local3(t)
+		const ux = c.bx - c.ax, uy = c.by - c.ay, uz = c.bz - c.az, vx = c.cx - c.ax, vy = c.cy - c.ay, vz = c.cz - c.az
+		const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx] as const
+		if (Math.abs(n[2]) > 0.5 * Math.hypot(...n) || near.body(t)) continue
+		// (along the longest side seen from above, how far up the triangle goes at each step)
+		const sides = [[c.ax, c.ay, c.az, c.bx, c.by, c.bz], [c.bx, c.by, c.bz, c.cx, c.cy, c.cz], [c.cx, c.cy, c.cz, c.ax, c.ay, c.az]] as [number, number, number, number, number, number][]
+		for (const [px, py, pz, qx, qy, qz] of sides) {
+			const steps = Math.max(1, Math.min(Math.ceil(Math.hypot(qx - px, qy - py) / step), 400))
+			for (let s = 0; s <= steps; s++) {
+				const u = s / steps
+				const i = Math.round((px + (qx - px) * u - x0) / g.dx), j = Math.round((py + (qy - py) * u - y0) / g.dy)
+				if (i < 0 || j < 0 || i > g.nx || j > g.ny) continue
+				const z = pz + (qz - pz) * u, k = j * row + i
+				const one = here.get(k)
+				if (!one) here.set(k, [z, z, near.color[t]!])
+				else (one[0] = Math.min(one[0], z)), (one[1] = Math.max(one[1], z))
+			}
+		}
+		for (const [k, one] of here) {
+			const list = pieces.get(k)
+			if (list) list.push(one)
+			else pieces.set(k, [one])
+		}
+		here.clear()
+	}
+	// Each place's wall: from the lowest piece up, as far as the same metal goes on without a break (the can
+	// over a capacitor's pin is not that pin).
+	const wallsOf = (metal: boolean) => {
+		const from = new Float64Array(places).fill(Infinity), to = new Float64Array(places).fill(-Infinity)
+		for (const [k, list] of pieces) {
+			const mine = metal ? list.filter(p => near.metal[p[2]]) : list
+			if (!mine.length) continue
+			mine.sort((a, b) => a[0] - b[0])
+			const [first] = mine
+			// (one that stands on another metal, a lens on its contact, is not what is soldered: that is)
+			if (metal && lowest[k]! >= 0 && lowest[k] !== first![2] && low[1][k]! < first![0] - 0.02) continue
+			from[k] = first![0]
+			to[k] = first![1]
+			for (const p of mine) if (p[2] === first![2] && p[0] <= to[k]! + 0.02) to[k] = Math.max(to[k]!, p[1])
+		}
+		return { from, to }
+	}
+	const metalWalls = wallsOf(true)
+	// Metal if any is down here; else (a model all of one plain colour) whatever is.
+	const use = low[1].some(z => z < Infinity) || metalWalls.from.some(z => z < REACH) ? 1 : 0
+	const under = low[use], wall = use ? metalWalls : wallsOf(false)
+	let level = Infinity
+	for (let k = 0; k < places; k++) level = Math.min(level, under[k]!, Math.max(wall.from[k]!, -0.1))
+	if (level > REACH) return null
+	const out = new Float64Array(places)
+	let bare = 0, walled = 0
+	for (let k = 0; k < places; k++) {
+		if (wall.from[k]! <= level + START && wall.to[k]! > wall.from[k]! + 0.02) (out[k] = Math.max(climb(wall.to[k]!), WETTING)), walled++
+		else if (under[k]! <= level + TOUCH) (out[k] = -1), bare++ // under the metal, off its walls
+	}
+	if (!bare && !walled) return null
+	// Only over this pad's own copper, or just past its edge: a neighbour's pin is not its to wet.
+	for (let k = 0; k < places; k++) {
+		if (!out[k]) continue
+		const x = x0 + (k % row) * g.dx, y = y0 + Math.floor(k / row) * g.dy
+		if (!inside(edges, x, y) && toRings(edges, x, y) > OVERHANG) out[k] = 0
+	}
+	if (!out.some(v => v)) return null
+	// Under the metal it stands as at the nearest wall: that much is inside the metal, or where it ends is no wall.
+	const known: number[] = []
+	for (let k = 0; k < places; k++) if (out[k]! > 0) known.push(k)
+	// Nowhere far higher than nearly everywhere else on the pad (a strip that turns up at one end draws no spike).
+	const most = known.map(k => out[k]!).sort((a, b) => a - b)[Math.floor(known.length * 0.75)]! * 1.5
+	for (const k of known) out[k] = Math.min(out[k]!, most)
+	for (let k = 0; k < places; k++) if (out[k] === -1) out[k] = known.length ? out[known[nearest(g, known, k % row, Math.floor(k / row)).which]!]! : NO_WALL
+	return out
+}
+
+// The nearest of some places on the grid to one, and how far (mm).
+function nearest(g: Grid, places: number[], i: number, j: number) {
+	const row = g.nx + 1
+	let best = Infinity, which = 0
+	for (let n = 0; n < places.length; n++) {
+		const k = places[n]!, x = ((k % row) - i) * g.dx, y = (Math.floor(k / row) - j) * g.dy, d = x * x + y * y
+		if (d < best) (best = d), (which = n)
+	}
+	return { which, far: Math.sqrt(best) }
+}
+
+// The solder over one piece of a pad's copper, from where it is wetted (see wetted); edges: the copper's whole outline.
+function solderSurface(m: Builder, local: Local, ring: [number, number][], edges: [number, number][][], g: Grid, wet: Float64Array, base: number, dir: number) {
+	const row = g.nx + 1
+	// The wetted places at the rim: those further in are never the nearest.
+	const rim: number[] = []
+	for (let j = 0; j <= g.ny; j++)
+		for (let i = 0; i <= g.nx; i++) {
+			const k = j * row + i
+			if (wet[k] && !(i > 0 && j > 0 && i < g.nx && j < g.ny && wet[k - 1] && wet[k + 1] && wet[k - row] && wet[k + row])) rim.push(k)
+		}
+	const far = new Float64Array(wet.length)
+	let high = Float64Array.from(wet)
+	const half = Math.min(g.dx, g.dy) / 2
+	for (let k = 0; k < wet.length; k++) {
+		if (wet[k]) continue
+		const n = nearest(g, rim, k % row, Math.floor(k / row))
+		far[k] = Math.max(n.far - half, 0)
+		high[k] = wet[rim[n.which]!]!
+	}
+	// Neighbouring walls of different heights run into each other.
+	for (let pass = 0; pass < 2; pass++) {
+		const next = Float64Array.from(high)
+		for (let j = 0; j <= g.ny; j++)
+			for (let i = 0; i <= g.nx; i++) {
+				let sum = 0, n = 0
+				for (let b = Math.max(j - 1, 0); b <= Math.min(j + 1, g.ny); b++) for (let c = Math.max(i - 1, 0); c <= Math.min(i + 1, g.nx); c++) (sum += high[b * row + c]!), n++
+				next[j * row + i] = sum / n
+			}
+		high = next
+	}
+	const at = (f: Float64Array, x: number, y: number) => {
+		const u = Math.min(Math.max((x - g.x0) / g.dx, 0), g.nx - 1e-9), v = Math.min(Math.max((y - g.y0) / g.dy, 0), g.ny - 1e-9)
+		const i = Math.floor(u), j = Math.floor(v), k = j * row + i, s = u - i, t = v - j
+		return (f[k]! * (1 - s) + f[k + 1]! * s) * (1 - t) + (f[k + row]! * (1 - s) + f[k + row + 1]! * s) * t
+	}
+	const height = (x: number, y: number) => {
+		const edge = toRings(edges, x, y)
+		if (edge < 1e-6) return WETTING
+		const h = at(high, x, y), d = at(far, x, y)
+		// To the pad's edge, or on a big pad as far as solder drawn up so high spreads.
+		const u = Math.min(Math.max(d / (d + edge), d / Math.max(3 * h, 0.3)), 1)
+		return Math.min(WETTING + Math.max(h - WETTING, 0) * (1 - u) * (1 - u), WETTING + edge * 5)
+	}
+	const vertices = new Map<number, number>()
+	const vertex = ([x, y]: [number, number]) => {
+		const key = Math.round((x - g.x0) * 2e4) * 4194304 + Math.round((y - g.y0) * 2e4)
+		let v = vertices.get(key)
+		if (v === undefined) {
+			const [wx, wy] = fromLocal(local, x, y)
+			vertices.set(key, (v = m.vertex(wx, wy, base + dir * height(x, y))))
+		}
+		return v
+	}
+	for (let i = 0; i < g.nx; i++) {
+		const strip = cutAcross(cutAcross(ring, 0, g.x0 + i * g.dx, 1), 0, g.x0 + (i + 1) * g.dx, -1)
+		if (strip.length < 3) continue
+		for (let j = 0; j < g.ny; j++) {
+			const cell = cutAcross(cutAcross(strip, 1, g.y0 + j * g.dy, 1), 1, g.y0 + (j + 1) * g.dy, -1)
+			if (cell.length < 3) continue
+			const corners = cell.map(vertex)
+			const tris = isConvex(cell) ? cell.slice(2).flatMap((_, k) => [0, k + 1, k + 2]) : earcut(cell.flat())
+			for (let k = 0; k < tris.length; k += 3) {
+				const [p, q, r] = [corners[tris[k]!]!, corners[tris[k + 1]!]!, corners[tris[k + 2]!]!]
+				if (p !== q && q !== r && r !== p) m.index.push(p, q, r)
+			}
+		}
+	}
+}
+
+function isConvex(ring: [number, number][]): boolean {
+	let left = false, right = false
+	for (let i = 0; i < ring.length; i++) {
+		const a = ring[i]!, b = ring[(i + 1) % ring.length]!, c = ring[(i + 2) % ring.length]!
+		const turn = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+		if (turn > 1e-12) left = true
+		else if (turn < -1e-12) right = true
+	}
+	return !(left && right)
+}
+
+// What of a ring lies on one side of a line across it (axis 0: x, 1: y).
+function cutAcross(ring: [number, number][], axis: 0 | 1, at: number, sign: 1 | -1): [number, number][] {
+	const out: [number, number][] = []
+	for (let i = 0; i < ring.length; i++) {
+		const p = ring[i]!, q = ring[(i + 1) % ring.length]!
+		const a = (p[axis] - at) * sign, b = (q[axis] - at) * sign
+		if (a >= 0) out.push(p)
+		if (a >= 0 !== b >= 0 && a !== 0 && b !== 0) {
+			const t = a / (a - b)
+			out.push(axis === 0 ? [at, p[1] + (q[1] - p[1]) * t] : [p[0] + (q[0] - p[0]) * t, at])
+		}
+	}
+	return out
+}
+
+// Whether a place is inside outlines (holes and all).
+function inside(rings: [number, number][][], x: number, y: number): boolean {
+	let is = false
+	for (const ring of rings) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+		const [ax, ay] = ring[i]!, [bx, by] = ring[j]!
+		if (ay > y !== by > y && x < ax + ((bx - ax) * (y - ay)) / (by - ay)) is = !is
+	}
+	return is
+}
+
+// How far a place is from outlines' edges.
+function toRings(rings: [number, number][][], x: number, y: number): number {
+	let best = Infinity
+	for (const ring of rings) for (let i = 0; i < ring.length; i++) {
+		const [ax, ay] = ring[i]!, [bx, by] = ring[(i + 1) % ring.length]!
+		const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy
+		const t = l ? Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / l, 0), 1) : 0
+		best = Math.min(best, (x - ax - t * dx) ** 2 + (y - ay - t * dy) ** 2)
+	}
+	return Math.sqrt(best)
+}
+
+const pairs = (flat: number[]) => Array.from({ length: flat.length / 2 }, (_, i) => [flat[i * 2]!, flat[i * 2 + 1]!] as [number, number])
+
+// --- a pin's joint -----------------------------------------------------------------------
 
 const RAYS = 96 // around a joint
 const STEPS = 10 // from the termination out to the pad's edge
@@ -258,7 +693,7 @@ function toLocal(l: Local, flat: number[]): number[] {
 
 const fromLocal = (l: Local, s: number, w: number): [number, number] => [l.ox + s * l.ax - w * l.ay, l.oy + s * l.ay + w * l.ax]
 
-// The convex hull of flat points, counter-clockwise (pads are convex, or nearly).
+// The convex hull of flat points, counter-clockwise (a pin's).
 function hull(flat: number[]): [number, number][] {
 	const pts: [number, number][] = []
 	for (let i = 0; i + 1 < flat.length; i += 2) pts.push([flat[i]!, flat[i + 1]!])
@@ -277,7 +712,7 @@ function hull(flat: number[]): [number, number][] {
 	return [...lower.slice(0, -1), ...upper.slice(0, -1)]
 }
 
-type Termination = { t: "rect"; s0: number; s1: number; w0: number; w1: number } | { t: "circle"; r: number }
+type Termination = { t: "circle"; r: number } | { t: "poly"; ring: [number, number][] }
 
 // How far a ray from (cx, cy) along (dx, dy) runs before it leaves a convex counter-clockwise polygon.
 function exitPolygon(poly: [number, number][], cx: number, cy: number, dx: number, dy: number): number {
@@ -291,36 +726,51 @@ function exitPolygon(poly: [number, number][], cx: number, cy: number, dx: numbe
 	return t
 }
 
+// How far the same ray runs before it first crosses any of some outlines; 0: never.
+function exitRings(rings: [number, number][][], cx: number, cy: number, dx: number, dy: number): number {
+	let best = Infinity
+	for (const ring of rings) for (let i = 0; i < ring.length; i++) {
+		const [px, py] = ring[i]!, [qx, qy] = ring[(i + 1) % ring.length]!
+		const ex = qx - px, ey = qy - py, det = dx * ey - dy * ex
+		if (Math.abs(det) < 1e-12) continue
+		const t = ((px - cx) * ey - (py - cy) * ex) / det, u = ((px - cx) * dy - (py - cy) * dx) / det
+		if (t > 1e-9 && u >= -1e-9 && u <= 1 + 1e-9 && t < best) best = t
+	}
+	return best < Infinity ? best : 0
+}
+
 // How far the same ray runs before it leaves the termination (a circle about the frame's origin).
 function exitTermination(term: Termination, cx: number, cy: number, dx: number, dy: number): number {
 	if (term.t === "circle") return term.r
-	let t = Infinity
-	if (dx > 1e-12) t = Math.min(t, (term.s1 - cx) / dx)
-	if (dx < -1e-12) t = Math.min(t, (term.s0 - cx) / dx)
-	if (dy > 1e-12) t = Math.min(t, (term.w1 - cy) / dy)
-	if (dy < -1e-12) t = Math.min(t, (term.w0 - cy) / dy)
-	return Math.max(t, 0)
+	return Math.max(exitPolygon(term.ring, cx, cy, dx, dy), 0)
 }
 
-// The solder over a pad: along rays from a point under the termination, from where each leaves the
-// termination (as high as height(ray) asks) out to the pad's edge (a thin wetting layer), concave in
-// between; a skirt down the pad's edge to the copper. Where the termination covers the pad to its
-// edge, the ray has nothing to wet. base: the copper's face, dir: +1 up (top side), -1 down.
-function joint(m: Builder, l: Local, poly: [number, number][], term: Termination, [cx, cy]: [number, number], height: (dx: number, dy: number) => number, base: number, dir: number) {
+// The solder over a through-hole pad: along rays from a point in the pin, from where each leaves the pin (at
+// the joint's height) out to the copper's edge (a thin wetting layer), concave in between; a skirt down
+// that edge to the copper. The solder goes on across the pin at the height it meets it (the pin stands up
+// through that). base: the copper's face, dir: +1 up (top side), -1 down.
+function joint(m: Builder, l: Local, copper: [number, number][][], term: Termination, [cx, cy]: [number, number], height: number, base: number, dir: number) {
+	const reach = Array.from({ length: RAYS }, (_, k) => exitRings(copper, cx, cy, Math.cos((k / RAYS) * Math.PI * 2), Math.sin((k / RAYS) * Math.PI * 2)))
 	const rings: number[][] = []
 	const edge: number[] = []
+	// The hollow curve runs to the pad's edge as a smooth line; copper reaching out past that (a track) is
+	// covered thinly, and draws no ridge up the solder.
+	const least = reach.map((_, k) => Math.min(...Array.from({ length: 17 }, (_, i) => reach[(k + i - 8 + RAYS) % RAYS]!)))
+	const foot = least.map((_, k) => Array.from({ length: 9 }, (_, i) => least[(k + i - 4 + RAYS) % RAYS]!).reduce((a, b) => a + b, 0) / 9)
 	for (let k = 0; k < RAYS; k++) {
 		const a = (k / RAYS) * Math.PI * 2
 		const dx = Math.cos(a), dy = Math.sin(a)
-		const outer = exitPolygon(poly, cx, cy, dx, dy)
+		// (not out along a narrow track on its own: the flat layer covers that)
+		const outer = Math.min(reach[k]!, Math.max(reach[(k + 1) % RAYS]!, reach[(k + RAYS - 1) % RAYS]!) * 1.25)
 		const inner = Math.min(exitTermination(term, cx, cy, dx, dy), outer)
-		const top = outer - inner > 1e-4 ? Math.max(height(dx, dy), WETTING) : WETTING
+		const top = outer - inner > 1e-4 ? Math.max(height, WETTING) : WETTING
 		const ray: number[] = []
 		for (let j = 0; j <= STEPS; j++) {
 			const u = j / STEPS
 			const r = inner + (outer - inner) * u
 			const [x, y] = fromLocal(l, cx + dx * r, cy + dy * r)
-			ray.push(m.vertex(x, y, base + dir * (WETTING + (top - WETTING) * (1 - u) * (1 - u))))
+			const v = Math.min((r - inner) / Math.max(foot[k]! - inner, (outer - inner) * 0.4, 1e-6), 1)
+			ray.push(m.vertex(x, y, base + dir * (WETTING + (top - WETTING) * (1 - v) * (1 - v))))
 		}
 		rings.push(ray)
 		const [x, y] = fromLocal(l, cx + dx * outer, cy + dy * outer)
@@ -331,4 +781,7 @@ function joint(m: Builder, l: Local, poly: [number, number][], term: Termination
 		for (let j = 0; j < STEPS; j++) m.quad(a[j]!, a[j + 1]!, b[j + 1]!, b[j]!)
 		m.quad(a[STEPS]!, edge[k]!, edge[(k + 1) % RAYS]!, b[STEPS]!)
 	}
+	const [x, y] = fromLocal(l, cx, cy)
+	const middle = m.vertex(x, y, base + dir * Math.max(height, WETTING))
+	for (let k = 0; k < RAYS; k++) m.index.push(middle, rings[k]![0]!, rings[(k + 1) % RAYS]![0]!)
 }

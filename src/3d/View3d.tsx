@@ -854,6 +854,17 @@ export function View3d({
 				<div className={`view3d-switches${panelOpen ? " shifted" : ""}`}>
 					<ProjectionToggle value={projection} />
 					<LookToggle value={options.look} />
+					<button
+						className="solder-toggle"
+						aria-pressed={solderShown}
+						onClick={() => {
+							const hiddenKinds = new Set(objects.hiddenKinds)
+							if (!hiddenKinds.delete("solder")) hiddenKinds.add("solder")
+							setObjects({ ...objects, hiddenKinds })
+						}}
+					>
+						Solder
+					</button>
 				</div>
 			)}
 			{ready && !embedded && copperPicked && (
