@@ -132,6 +132,17 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   when a project opens. View side: `board-layers.ts`, `materials.ts` (the selection dimmer),
   `components.ts`, `engine.ts` (camera, lights, mouse, picking), `orbit.ts` (pivot maths), `View3d.tsx`,
   `ObjectsPanel.tsx`.
+- 3D look (`look` "standard" | "realistic" in `src/3d/options.ts`, remembered; the KiCad host's "settings"
+  may carry it, the view answers a change with "look"; `embed.html` always standard). `realistic.ts` + `realistic-shaders.ts`, own
+  chunk, loaded when first chosen: per frame every Phong material is swapped for a physical one and back, so the rest of the
+  engine never sees it. Four wide lamps fixed to the board (narrow ones: the shadows of a row of pins cross in dark spots), shadow maps
+  redrawn only when a caster or the side changes; with them `open-air.ts` works out a coarse 3D grid over the board:
+  the share of open sky at each place (cavities go dark) and how soft each lamp's shadow is there (sharp at contact). Ambient
+  occlusion from the depth, then 48 averaged still frames once the view rests (`engine.refined`; the
+  lamps and shadows are the same moving and still, or the light changes each time the view rests). A change is seen by
+  comparing what is drawn (`Fingerprint`; not `material.version`, which three.js raises every frame on see-through two-sided
+  ones). Which of a part's colours are metal: `metal.ts` (pure;
+  by colour, share of the part, its other colours, kind of part), written on the model's corners once. The depth is drawn in its own pass: resolving a multisampled depth cost 25 ms of a 4K frame on Direct3D.
 - STEP export (`src/3d/step-export/`, `exportStep` in the 3D worker): doc-bar Export STEP opens
   `StepExportPanel.tsx` docked on the right of the 3D view (settings in `store.stepDraft`, null = closed).
   While open the view shows the export itself: `exportPreview` (the same `outerLayers` and heights as the

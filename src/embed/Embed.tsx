@@ -14,6 +14,7 @@ import type { Rgb } from "../3d/board3d"
 import { useEmbed3d } from "./bridge"
 import { partShapes } from "./shapes"
 import { pasteOpeningsOut } from "./paste-openings"
+import { useView3dOptions } from "../3d/options"
 import type { PasteOptions } from "../3d/paste"
 import type { Loaded3d } from "../3d/prefetch"
 
@@ -101,6 +102,9 @@ async function openFromUrl(url: string): Promise<void> {
 	const file = /\.pcbdoc$/i.test(name) ? name : "board.PcbDoc"
 	await openSource(new MemorySource(stripExt(file), [[file, new Uint8Array(await r.arrayBuffer())]]), null)
 }
+
+// A look chosen in the app is remembered for every page of this origin; here nothing could change it back.
+useView3dOptions.setState({ look: "standard" })
 
 export function Embed() {
 	const screen = useAppStore(s => s.screen)

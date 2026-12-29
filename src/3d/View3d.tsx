@@ -8,10 +8,10 @@ import type { Parser } from "../parse/parser"
 import { componentSelection, netSelection, pcbNetName, partIndex, partKey, partLabel, pcbComponentIndex, pcbHighlight, selectionSide } from "../pcb/selection"
 import { LAYER_MODES, MODE_NAMES, type LayerMode } from "../pcb/layer-state"
 import type { PcbScene } from "../pcb/scene"
-import { ROTATE_PER_PX, BoardEngine, type CameraState, type CubeFace } from "./engine"
+import { ROTATE_PER_PX, BoardEngine, loadRealistic, type CameraState, type CubeFace } from "./engine"
 import { NetTags } from "./net-tags"
 import { COPPER_LEVELS, COPPER_VIEWS, copperView, nextCopperView, type CopperView } from "./copper-view"
-import { hoverCovers, useView3dOptions } from "./options"
+import { hoverCovers, setLook, useView3dOptions, type Look3d } from "./options"
 import { whenIdle } from "../app/idle"
 import { ObjectsPanel, type Objects3dState } from "./ObjectsPanel"
 import { ViewCube } from "./ViewCube"
@@ -352,6 +352,7 @@ export function View3d({
 		window.addEventListener("keydown", onShift)
 		window.addEventListener("keyup", onShift)
 		window.addEventListener("blur", onBlur)
+		e.setRealistic(useView3dOptions.getState().look === "realistic")
 		e.warmUp()
 		setReady(e)
 		return () => {
@@ -635,6 +636,11 @@ export function View3d({
 	useEffect(() => {
 		if (ready && options.background) ready.setBackground(options.background)
 	}, [ready, options.background])
+	// (its code is on its way while the board loads)
+	useEffect(() => {
+		if (options.look === "realistic") loadRealistic().catch(() => {})
+		ready?.setRealistic(options.look === "realistic")
+	}, [ready, options.look])
 	// Other types hidden by the settings: at once, here too.
 	const kindsSet = useRef(options.hiddenKinds)
 	useEffect(() => {
@@ -844,7 +850,12 @@ export function View3d({
 				</div>
 			)}
 			{status === "none" && <div className="view-message">This project has no board</div>}
-			{ready && !embedded && <ProjectionToggle value={projection} shifted={panelOpen} />}
+			{ready && !embedded && (
+				<div className={`view3d-switches${panelOpen ? " shifted" : ""}`}>
+					<ProjectionToggle value={projection} />
+					<LookToggle value={options.look} />
+				</div>
+			)}
 			{ready && !embedded && copperPicked && (
 				<div className={`copper-bar${panelOpen ? " shifted" : ""}`}>
 					<CopperViewToggle value={copperShown} onChange={showCopper} />
@@ -940,14 +951,33 @@ const PROJECTIONS: { id: Projection3d; label: string }[] = [
 	{ id: "orthographic", label: "Orthographic" },
 ]
 
-function ProjectionToggle({ value, shifted }: { value: Projection3d; shifted: boolean }) {
+function ProjectionToggle({ value }: { value: Projection3d }) {
 	const set = useAppStore.getState().setView3dProjection
 	return (
-		<div className={`projection-toggle${shifted ? " shifted" : ""}`} role="radiogroup" aria-label="Projection" data-value={value}>
+		<div className="projection-toggle" role="radiogroup" aria-label="Projection" data-value={value}>
 			<span className="projection-thumb" aria-hidden="true" />
 			{PROJECTIONS.map(p => (
 				<button key={p.id} role="radio" aria-checked={value === p.id} onClick={() => set(p.id)}>
 					{p.label}
+				</button>
+			))}
+		</div>
+	)
+}
+
+// Standard / Realistic beside it.
+const LOOKS: { id: Look3d; label: string }[] = [
+	{ id: "standard", label: "Standard" },
+	{ id: "realistic", label: "Realistic" },
+]
+
+function LookToggle({ value }: { value: Look3d }) {
+	return (
+		<div className="projection-toggle look-toggle" role="radiogroup" aria-label="Look" data-value={value}>
+			<span className="projection-thumb" aria-hidden="true" />
+			{LOOKS.map(l => (
+				<button key={l.id} role="radio" aria-checked={value === l.id} onClick={() => setLook(l.id)}>
+					{l.label}
 				</button>
 			))}
 		</div>

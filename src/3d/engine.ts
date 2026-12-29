@@ -25,6 +25,7 @@ import { whenIdle } from "../app/idle"
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js"
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js"
 import { ScreenDashMaterial } from "./screen-dash"
+import type { RealisticLook, TentedHole } from "./realistic"
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js"
 import { QuarterTurns } from "../app/step-queue"
 
@@ -134,6 +135,11 @@ interface Glow {
 	materials: { copper: THREE.MeshPhongMaterial; farCopper: THREE.MeshPhongMaterial; line: THREE.LineBasicMaterial; farLine: THREE.LineBasicMaterial }
 	level: number
 }
+// The realistic look's code, fetched the first time it is asked for.
+let realistic: typeof import("./realistic") | null = null
+export const loadRealistic = async () => (realistic ??= await import("./realistic"))
+const REST_MS = 140 // the view still for this long: the realistic picture is refined
+
 const EDGE_ON = 0.2 // |z| of the view direction below this: the board is seen from its edge
 
 export class BoardEngine {
@@ -201,6 +207,11 @@ export class BoardEngine {
 	private exportView: { layers: BoardLayers; parts: boolean; skipParts: ReadonlySet<number> } | null = null
 	private readonly exportBuilt = new Map<GeoMesh[], BoardLayers>()
 	private frameRequest = 0
+	private look: RealisticLook | null = null // the realistic look, while it is on (setRealistic)
+	private lookWanted = false
+	private hostBackground: Rgb | null = null
+	private restTimer = 0
+	private refineFrame = 0
 	private pointer: { x: number; y: number } | null = null // the cursor over the view (client px): F flips about it
 	private turnFrame = 0 // a turn's animation frame (F, the view cube), while it turns
 	private turnGoal: THREE.Quaternion | null = null // where the running turn ends up facing
@@ -653,7 +664,7 @@ export class BoardEngine {
 	// Compiles every shader and uploads every buffer now, so the first frame shown is complete.
 	warmUp() {
 		this.applyView()
-		this.renderer.compile(this.world, this.camera)
+		if (!this.look) this.renderer.compile(this.world, this.camera)
 		this.render()
 	}
 
@@ -669,8 +680,54 @@ export class BoardEngine {
 
 	// The colour behind the board (a host page's own viewport colour; sRGB 0..1)
 	setBackground(color: Rgb) {
+		this.hostBackground = color
+		this.look?.setBackground(color)
 		this.world.background = new THREE.Color().setRGB(color[0], color[1], color[2], THREE.SRGBColorSpace)
 		this.requestRender()
+	}
+
+	// The realistic look (realistic.ts) on or off, with or without its fine surface textures. The normal look
+	// stays up until its code is here.
+	setRealistic(on: boolean) {
+		this.lookWanted = on
+		if (!on) {
+			if (!this.look) return
+			this.stopRefining()
+			this.look.dispose()
+			this.look = null
+			return this.requestRender()
+		}
+		if (!this.look) {
+			if (!realistic) {
+				loadRealistic().then(
+					() => !this.disposed && this.lookWanted && this.setRealistic(true),
+					e => console.error("The realistic look could not be loaded", e),
+				)
+				return
+			}
+			this.look = new realistic.RealisticLook(this.renderer, this.world, [this.dimmer.uniform, this.dimmer.mute, this.mats.fade], this.tentedHoles(), c => this.scene.components[c]?.designator ?? "")
+			this.look.setBackground(this.hostBackground)
+		}
+		this.requestRender()
+	}
+
+	// The holes of tented vias where they reach a side the mask covers (blind ones only at theirs).
+	private tentedHoles(): TentedHole[] {
+		const out: TentedHole[] = []
+		for (const [side, layer, end] of [["top", "TOPSOLDER", "TOP"], ["bottom", "BOTTOMSOLDER", "BOTTOM"]] as const) {
+			const mask = this.board.meshes.find(m => m.userData.role === "mask" && m.userData.layer === layer)
+			if (!mask) continue
+			for (const o of this.scene.objects) {
+				if (o.kind !== "via" || o.mask?.[side] !== null || (o.span && !o.span.includes(end))) continue
+				for (const h of o.holes) if (h.t === "circle" && h.r > 0) out.push({ mask, x: (h.x - this.frame.cx) * MM, y: (h.y - this.frame.cy) * MM, r: h.r * MM })
+			}
+		}
+		return out
+	}
+
+	// Test hook: the realistic picture is as good as it gets (or the look is off).
+	get refined() {
+		return this.look ? !this.look.unfinished : !this.lookWanted
 	}
 
 	// Parts drawn in one flat colour instead of their model's (component index -> colour, opacity), e.g. an
@@ -1174,7 +1231,8 @@ export class BoardEngine {
 			this.pendingIdle()
 			this.pendingIdle = null
 			this.render()
-		}
+		} else if (active && this.look) this.refineSoon()
+		else if (!active) this.stopRefining()
 	}
 
 	render() {
@@ -1190,7 +1248,40 @@ export class BoardEngine {
 			m.linewidth = Math.min(3, Math.max(1, 1.2 * Math.sqrt(this.boxRefDistance / d)))
 		}
 		this.paintBorder()
-		this.renderer.render(this.world, this.camera)
+		if (this.look) {
+			this.look.render(this.camera)
+			this.refineSoon()
+		} else this.renderer.render(this.world, this.camera)
+		this.drawOverlay()
+		this.timing.frame = performance.now() - started
+		for (const listener of this.renderListeners) listener()
+	}
+
+	// The realistic picture gets better while nothing moves, a step per frame.
+	private refineSoon() {
+		this.stopRefining()
+		if (!this.look?.unfinished || !this.active) return
+		this.restTimer = window.setTimeout(() => {
+			const step = () => {
+				this.refineFrame = 0
+				if (this.disposed || !this.look || !this.active || this.frameRequest) return
+				this.applyView()
+				if (!this.look.refine(this.camera)) return this.requestRender()
+				this.drawOverlay()
+				if (this.look.unfinished) this.refineFrame = requestAnimationFrame(step)
+			}
+			step()
+		}, REST_MS)
+	}
+
+	private stopRefining() {
+		clearTimeout(this.restTimer)
+		cancelAnimationFrame(this.refineFrame)
+		this.refineFrame = 0
+	}
+
+	// Highlighted copper, glows and borders, over everything.
+	private drawOverlay() {
 		if (this.glows.size > 0) {
 			const facing = this.facing()
 			if (facing !== this.glowFacing) for (const g of this.glows.values()) this.paintGlow(g, facing)
@@ -1202,8 +1293,6 @@ export class BoardEngine {
 			this.renderer.render(this.overlay, this.camera)
 			this.renderer.autoClear = true
 		}
-		this.timing.frame = performance.now() - started
-		for (const listener of this.renderListeners) listener()
 	}
 
 	// --- moving parts ------------------------------------------------------------------------
@@ -1848,6 +1937,9 @@ export class BoardEngine {
 
 	dispose() {
 		this.stopTurn()
+		this.stopRefining()
+		this.look?.dispose()
+		this.look = null
 		this.disposed = true
 		cancelAnimationFrame(this.frameRequest)
 		this.pendingIdle?.()

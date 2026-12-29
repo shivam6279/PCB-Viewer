@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest"
 import { arcThrough, parseMarkup } from "./geometry"
-import { kicadPcbData, kicadScene, layerKey } from "./pcb"
+import { kicadPcbData, kicadScene, layerKey, viaTenting } from "./pcb"
 import { atoms, child, field, flag, num, parseSexpr } from "./sexpr"
 
 describe("S-expressions", () => {
@@ -93,6 +93,17 @@ describe("board", () => {
 		expect(data.components[0]!.parameters).toEqual([{ name: "MPN", value: "RC0603" }])
 		expect(data.padNets).toEqual([["\\a\\b|1", "GND"]])
 	})
+})
+
+test("via tenting: the board's setting in both spellings, and a via's own (none: as the board)", () => {
+	const setup = (t: string) => viaTenting(parseSexpr(`(setup ${t})`))
+	expect(setup("")).toEqual({ front: true, back: true })
+	expect(setup("(tenting front)")).toEqual({ front: true, back: false })
+	expect(setup("(tenting (front yes) (back no))")).toEqual({ front: true, back: false })
+	const masks = (board: string, own: string) => kicadScene(parseSexpr(`(kicad_pcb (version 20250901) (layers (0 "F.Cu" signal) (2 "B.Cu" signal)) (setup ${board}) (via (at 1 1) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") ${own}))`)).objects.find(o => o.kind === "via")!.mask
+	expect(masks("(tenting (front yes) (back no))", "")).toEqual({ top: null, bottom: 0 })
+	expect(masks("(tenting (front yes) (back no))", "(tenting (front none) (back yes))")).toEqual({ top: null, bottom: null })
+	expect(masks("(tenting front back)", "(tenting (front no) (back none))")).toEqual({ top: 0, bottom: null })
 })
 
 describe("KiCad library models", async () => {

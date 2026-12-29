@@ -15,6 +15,21 @@ export interface View3dOptions {
 	reverseZoom: boolean
 	hiddenKinds: string[] // object types not shown at first
 	background: Rgb | null // null: the viewer's own grey
+	look: Look3d
+}
+
+// standard: even light, plain colours; realistic: lamps, shadows, reflections (realistic.ts)
+export type Look3d = "standard" | "realistic"
+
+// The look chosen last, remembered in this browser.
+const LOOK_KEY = "view3d.look"
+function storedLook(): Pick<View3dOptions, "look"> {
+	try {
+		const raw = JSON.parse(localStorage.getItem(LOOK_KEY) ?? "null") as Partial<View3dOptions> | null
+		return { look: raw?.look === "realistic" ? "realistic" : "standard" }
+	} catch {
+		return { look: "standard" } // storage blocked or unreadable
+	}
 }
 
 export const useView3dOptions = create<View3dOptions>(() => ({
@@ -30,7 +45,17 @@ export const useView3dOptions = create<View3dOptions>(() => ({
 	reverseZoom: false,
 	hiddenKinds: ["solder"], // (built only when first shown)
 	background: null,
+	...storedLook(),
 }))
+
+export function setLook(look: Look3d) {
+	useView3dOptions.setState({ look })
+	try {
+		localStorage.setItem(LOOK_KEY, JSON.stringify({ look }))
+	} catch {
+		// storage blocked: the choice lasts this visit only
+	}
+}
 
 // Whether the hover setting covers copper of this kind (PcbObject.kind).
 export function hoverCovers(o: View3dOptions, kind: string): boolean {

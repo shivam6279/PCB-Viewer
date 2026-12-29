@@ -364,8 +364,8 @@ export function kicadScene(root: SNode): PcbScene {
 		const span: [string, string] = [layerKey(viaLayers[0] ?? "F.Cu"), layerKey(viaLayers[viaLayers.length - 1] ?? "B.Cu")]
 		const own = child(n, "tenting")
 		const tent = (side: "front" | "back") => {
-			const o = child(own, side)
-			return o ? atom(o) === "yes" : tented[side]
+			const o = atom(child(own, side)) // yes, no, or none: as the board has it
+			return o === "yes" || (o !== "no" && tented[side])
 		}
 		add({
 			kind: "via", layer: "MULTILAYER", span, net: netOf(ctx, n), component: null, uuid: uuidOf(n),
@@ -608,11 +608,13 @@ function footprintProperties(fp: SNode): Record<string, string> {
 
 const footprintName = (libId: string) => libId.slice(libId.indexOf(":") + 1)
 
-function viaTenting(setup: SNode | undefined): { front: boolean; back: boolean } {
+// Written (tenting front back), or since KiCad 10 (tenting (front yes) (back no)).
+export function viaTenting(setup: SNode | undefined): { front: boolean; back: boolean } {
 	const t = child(setup, "tenting")
 	if (!t) return { front: true, back: true } // vias are tented unless the board says otherwise
 	const a = atoms(t)
-	return { front: a.includes("front"), back: a.includes("back") }
+	const on = (side: string) => a.includes(side) || atom(child(t, side)) === "yes"
+	return { front: on("front"), back: on("back") }
 }
 
 function auxOrigin(setup: SNode | undefined): [number, number] {

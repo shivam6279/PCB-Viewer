@@ -57,6 +57,7 @@ export function KicadView() {
 	const entering = useRef<EnterMessage | null>(null) // asked to show a place before there was a board to show it on
 	const hostSelection = useRef<HostSelection>({ uuids: [], net: null })
 	const hostProjection = useRef<string | null>(null) // as the editor has it
+	const settingsIn = useRef(false) // the options change because the editor's did
 	const applying = useRef(false) // the selection changes because the editor's did
 
 	const applySelection = () => {
@@ -129,7 +130,9 @@ export function KicadView() {
 			} else if (m.type === "settings") {
 				const was = useView3dOptions.getState()
 				const same = was.hiddenKinds.join() === m.options.hiddenKinds.join() // (a new list would undo what was hidden here)
+				settingsIn.current = true
 				useView3dOptions.setState({ ...m.options, hiddenKinds: same ? was.hiddenKinds : m.options.hiddenKinds })
+				settingsIn.current = false
 				if (m.options.background) document.documentElement.style.setProperty("--board-back", `rgb(${m.options.background.map(c => Math.round(c * 255)).join(" ")})`)
 				hostProjection.current = m.projection
 				if (useAppStore.getState().view3dProjection !== m.projection) useAppStore.getState().setView3dProjection(m.projection)
@@ -169,6 +172,16 @@ export function KicadView() {
 				if (hostProjection.current === null || s.view3dProjection === hostProjection.current) return
 				hostProjection.current = s.view3dProjection
 				post({ type: "projection", projection: s.view3dProjection })
+			}),
+		[],
+	)
+
+	// The look chosen here: the editor's setting.
+	useEffect(
+		() =>
+			useView3dOptions.subscribe((o, before) => {
+				if (settingsIn.current || o.look === before.look) return
+				post({ type: "look", look: o.look })
 			}),
 		[],
 	)
