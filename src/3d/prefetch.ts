@@ -12,7 +12,9 @@ import { pcbScene } from "../pcb/use-scene"
 import type { Board3d } from "./board3d"
 import type { BoardGeometry, GeoMesh } from "./board-geometry"
 import type { BoardWorkerApi } from "./board.worker"
+import { exposeVias } from "./exposed-vias"
 import { fitBoxesToModels } from "./model-outline"
+import { useView3dOptions } from "./options"
 import { stepMesh, type StepMesh } from "./step-mesh"
 import type { StepEstimate, StepExportOptions, StepExportResult } from "./step-export/export-step"
 import type { StepQuality } from "./step-export/options"
@@ -23,6 +25,8 @@ export interface Loaded3d {
 	geometry: BoardGeometry
 	models: Map<string, StepMesh | null> // null: the file could not be converted
 	highlight(ids: number[]): Promise<GeoMesh[]> // a selection's copper, as geometry
+	silkscreen(clearance: number): Promise<GeoMesh[] | null> // the silkscreen again, this far (mm) from bare copper, now in geometry too; null: another was asked for since
+	silkClearance: number // the geometry's
 	exportStep(name: string, options: StepExportOptions, skipParts?: number[]): Promise<StepExportResult> // the board as a STEP assembly
 	exportPreview(options: StepExportOptions): Promise<GeoMesh[]> // the board's own solids in that export, for the view
 	estimateStep(quality: StepQuality): Promise<StepEstimate> // what each export setting adds to the file
@@ -51,6 +55,7 @@ interface Board3dLoad {
 	remote: Remote<BoardWorkerApi>
 	board: Promise<Board3d>
 	geometry: Promise<BoardGeometry>
+	silkClearance: number
 	models: Promise<Map<string, StepMesh | null>>
 	progress: { done: number; total: number }
 	preview(): Promise<Remote<BoardWorkerApi>> // the export preview's worker, with the board open
@@ -72,7 +77,8 @@ export function startBoard3d(key: string, readBoard: ReadBoard, side: Side = "pr
 	const board = bytes.then(async bytes =>
 		files ? remote.open(bytes, { boardPath: files.boardPath, files: await files.list(), resolved: files.resolved }, proxy((path: string) => files.read(path))) : remote.open(bytes),
 	)
-	const geometry = board.then(() => remote.geometry())
+	const { silkClearance } = useView3dOptions.getState()
+	const geometry = board.then(() => remote.geometry(silkClearance))
 	const models = board.then(async b => {
 		progress.total = b.models.length
 		const out = new Map<string, StepMesh | null>()
@@ -93,6 +99,7 @@ export function startBoard3d(key: string, readBoard: ReadBoard, side: Side = "pr
 		remote,
 		board,
 		geometry,
+		silkClearance,
 		models,
 		progress,
 		preview: () =>
@@ -153,21 +160,33 @@ export function load3d(parser: Parser, data: ProjectData, boardKey: string, read
 	const early = startBoard3d(boardKey, readBoard, side)
 	const { remote, progress } = early
 	const done = (async (): Promise<Loaded3d | null> => {
-		const [scene, board] = await Promise.all([pcbScene(parser, data), early.board])
-		if (!scene || !board) return null
+		const [drawn, board] = await Promise.all([pcbScene(parser, data), early.board])
+		if (!drawn || !board) return null
+		const scene = exposeVias(drawn)
 		const [geometry, models] = await Promise.all([early.geometry, early.models])
 		// The PCB view's part boxes, fitted to the models now that they are in (it redraws on view3dPrepared).
 		fitBoxesToModels(scene, board, models)
-		return {
+		let asked = 0
+		const loaded: Loaded3d = {
 			scene,
 			board,
 			geometry,
 			models,
+			silkClearance: early.silkClearance,
+			async silkscreen(clearance) {
+				const mine = ++asked
+				const silk = await remote.silkscreen(clearance)
+				if (mine !== asked) return null
+				geometry.meshes = [...geometry.meshes.filter(m => m.role !== "silk"), ...silk]
+				loaded.silkClearance = clearance
+				return silk
+			},
 			highlight: keepLast(ids => remote.highlight(ids), side === "primary" ? heaviestNets(scene) : []),
 			exportStep: (name, options, skipParts) => remote.exportStep(name, options, skipParts),
-			exportPreview: async options => (await early.preview()).exportPreview(options),
+			exportPreview: async options => (await early.preview()).exportPreview(options, useView3dOptions.getState().silkClearance),
 			estimateStep: quality => remote.estimateStep(quality),
 		}
+		return loaded
 	})()
 	load = { done, progress }
 	done.catch(() => loads.delete(data))

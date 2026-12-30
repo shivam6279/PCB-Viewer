@@ -1,8 +1,9 @@
-import { Settings, X } from "lucide-react"
+import { X } from "lucide-react"
 import { useEffect, useState } from "react"
 import { createPortal } from "react-dom"
 import { Backdrop } from "./Backdrop"
 import type { ViewTab } from "../app/store"
+import { MAX_SILK_CLEARANCE, setSilkClearance, SILK_CLEARANCE, useView3dOptions } from "../3d/options"
 
 interface Hotkey {
 	keys: string
@@ -69,44 +70,66 @@ const VIEWS: Record<ViewTab, Hotkey[]> = {
 
 const NAMES: Record<ViewTab, string> = { sch: "Schematic", pcb: "PCB", "3d": "3D", bom: "BOM" }
 
-// The doc bar's gear: the hotkeys of the view shown, in a window over the page.
-export function HotkeysButton({ tab }: { tab: ViewTab }) {
-	const [open, setOpen] = useState(false)
+function SilkClearance() {
+	const clearance = useView3dOptions(o => o.silkClearance)
+	const [text, setText] = useState(`${clearance}`)
+	return (
+		<label className="preferences-row">
+			<span>Silkscreen clearance from bare copper</span>
+			<span className="preferences-value">
+				<input
+					type="text"
+					inputMode="decimal"
+					placeholder={`${SILK_CLEARANCE}`}
+					value={text}
+					onChange={e => {
+						setText(e.target.value)
+						const mm = e.target.value.trim() ? Number(e.target.value.replace(",", ".")) : Number.NaN
+						if (mm >= 0 && mm <= MAX_SILK_CLEARANCE) setSilkClearance(mm)
+					}}
+					onBlur={() => setText(`${useView3dOptions.getState().silkClearance}`)}
+				/>
+				mm
+			</span>
+		</label>
+	)
+}
+
+// The doc bar's gear opens this: the preferences, and the hotkeys of the view shown, in a window over the page.
+export function Preferences({ tab, onClose }: { tab: ViewTab; onClose(): void }) {
 	useEffect(() => {
-		if (!open) return
-		const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false)
+		const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose()
 		window.addEventListener("keydown", onKey)
 		return () => window.removeEventListener("keydown", onKey)
-	}, [open])
+	}, [onClose])
 
-	return (
-		<>
-			<button className={`docbar-tool${open ? " on" : ""}`} aria-label="Hotkeys" aria-expanded={open} onClick={() => setOpen(!open)}>
-				<Settings size={16} />
-			</button>
-			{open &&
-				createPortal(
-					<Backdrop onClose={() => setOpen(false)}>
-						<div className="stackup-dialog hotkeys-dialog" role="dialog" aria-label="Hotkeys">
-							<div className="stackup-head">
-								<div className="stackup-title">Hotkeys · {NAMES[tab]}</div>
-								<span className="grow" />
-								<button className="icon" aria-label="Close" onClick={() => setOpen(false)}>
-									<X size={16} />
-								</button>
-							</div>
-							<dl className="hotkeys-list">
-								{[...VIEWS[tab], ...COMMON].map(h => (
-									<div key={h.keys + h.does} className="hotkeys-row">
-										<dt>{h.keys}</dt>
-										<dd>{h.does}</dd>
-									</div>
-								))}
-							</dl>
-						</div>
-					</Backdrop>,
-					document.body,
+	return createPortal(
+		<Backdrop onClose={onClose}>
+			<div className="stackup-dialog hotkeys-dialog" role="dialog" aria-label="Preferences">
+				<div className="stackup-head">
+					<div className="stackup-title">Preferences</div>
+					<span className="grow" />
+					<button className="icon" aria-label="Close" onClick={onClose}>
+						<X size={16} />
+					</button>
+				</div>
+				{tab === "3d" && (
+					<>
+						<div className="preferences-section">3D view</div>
+						<SilkClearance />
+					</>
 				)}
-		</>
+				<div className="preferences-section ruled">{NAMES[tab]} hotkeys</div>
+				<dl className="hotkeys-list">
+					{[...VIEWS[tab], ...COMMON].map(h => (
+						<div key={h.keys + h.does} className="hotkeys-row">
+							<dt>{h.keys}</dt>
+							<dd>{h.does}</dd>
+						</div>
+					))}
+				</dl>
+			</div>
+		</Backdrop>,
+		document.body,
 	)
 }

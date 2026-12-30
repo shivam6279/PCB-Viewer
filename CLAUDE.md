@@ -132,23 +132,27 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   when a project opens. View side: `board-layers.ts`, `materials.ts` (the selection dimmer),
   `components.ts`, `engine.ts` (camera, lights, mouse, picking), `orbit.ts` (pivot maths), `View3d.tsx`,
   `ObjectsPanel.tsx`.
-- 3D look (`look` "standard" | "realistic" in `src/3d/options.ts`, remembered; the KiCad host's "settings"
-  may carry it, the view answers a change with "look"; `embed.html` always standard). `realistic.ts` + `realistic-shaders.ts`, own
-  chunk, loaded when first chosen: per frame every Phong material is swapped for a physical one and back, so the rest of the
-  engine never sees it. Four wide lamps fixed to the board (narrow ones: the shadows of a row of pins cross in dark spots), shadow maps
-  redrawn only when a caster or the side changes; with them `open-air.ts` works out a coarse 3D grid over the board:
-  the share of open sky at each place (cavities go dark) and how soft each lamp's shadow is there (sharp at contact). Ambient
-  occlusion from the depth, then 48 averaged still frames once the view rests (`engine.refined`; the
-  lamps and shadows are the same moving and still, or the light changes each time the view rests). A change is seen by
-  comparing what is drawn (`Fingerprint`; not `material.version`, which three.js raises every frame on see-through two-sided
-  ones). Which of a part's colours are metal: `metal.ts` (pure;
-  by colour, share of the part, its other colours, kind of part), written on the model's corners once. The depth is drawn in its own pass: resolving a multisampled depth cost 25 ms of a 4K frame on Direct3D.
-- Solder (`solder.ts`, the Solder button; off at first, built when first shown): every soldered pad gets a flat layer over
+- Solder (`solder.ts`, Solder in the View card; off at first, built when first shown): every soldered pad gets a flat layer over
   its bare copper, and a joint where the part's own model reaches it. Bare copper (`wettedCopper`): the pad and its net's
   other copper showing in its mask opening (10 mil round it if the opening is a wide one). Through-hole: the pin cut across at
   the joint's height. Surface mount: a height over a grid of that copper, falling away from the metal down at it (undersides
-  and walls; metal or plastic by `metal.ts`), as high as each wall's own metal goes; not up a wall that runs over several
+  and walls; metal or plastic by `metal.ts`: by colour, share of the part, its other colours, kind of part; pure), as high as each wall's own metal goes; not up a wall that runs over several
   pins' pads (a body drawn without terminals) or stands on another metal (a lens). No part is named; no model: flat only.
+- Bare copper, in every 3D view and the STEP export: the silkscreen is cut away from it with a clearance (`noSilk` in
+  `board-geometry.ts`; 0.15 mm, `silkClearance` in `options.ts`, set in the doc bar's gear (`Preferences` in `Hotkeys.tsx`), remembered in the
+  browser; a change rebuilds only the silkscreen meshes). A tented via partly on a bare pad, even its ring alone, or with its hole
+  partly in a mask opening, is open on that side (`exposed-vias.ts`, applied to the scene by the 3D side only: a commit comparison
+  must see the vias as the files have them).
+- View card (`ViewCard.tsx`, top left, folds and drags like the PCB Layers card): projection, look, solder, selected copper; under it the
+  Realistic look's settings. All in `look.ts` (zustand, localStorage `view3d.look`). A host that loads boards itself (KiCad) keeps the old switches.
+- Realistic look (`src/3d/realistic/`, off by default, a dynamic import from View3d: nothing of it may load while off). `realistic.ts` is the
+  controller: it draws in place of the engine's own picture (`BoardEngine.painter`), a coarse frame while the view moves, passes until clean at rest,
+  a new picture when what is shown changes (`content`). `trace.ts` the path tracer (WebGL2 fragment shaders, `*.glsl`; in main.glsl's long lines
+  `//` swallows the rest: use `/* */`; MASK, COPPER, FILL, BARREL are filled in by `program()`), `tree.worker.ts`/`part.worker.ts` its tree,
+  `shapes.worker.ts` masks with openings of the pads' own size + `joints.ts` the solder (its own, finer than `solder.ts`; remade as fine as it is seen),
+  `lamps.ts` the lights as studio lamps while a slider is held. For looking only (`looking` in View3d): nothing picked, hovered or measured, the
+  selection put aside until the other look or view. KiCad's "do not populate" parts are left out. One board only: not side by side, not while the
+  STEP export panel is open. Snapshot (doc bar, `SnapshotTool.tsx`): 4K/6K/8K PNG, traced in tiles.
 - STEP export (`src/3d/step-export/`, `exportStep` in the 3D worker): doc-bar Export STEP opens
   `StepExportPanel.tsx` docked on the right of the 3D view (settings in `store.stepDraft`, null = closed).
   While open the view shows the export itself: `exportPreview` (the same `outerLayers` and heights as the
@@ -170,6 +174,8 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   only catalog items keyed `<library>[/<table>]\<item>` with part choices, matched to parts by that key
   (`libraryItem`). Built in the parse worker (`ProjectData.bom`); `BomView.tsx` is the table.
 - `src/shell/` top bar, tree (M/A/D badges when comparing), doc bar (mode bar), Inspector, ViewArea.
+  Doc bar: the SCH/PCB/3D/BOM tabs always show whole; what does not fit beside them goes, one item at a time (`foldOrder`
+  in `DocBar.tsx`, room worked out in `docbar-fit.ts`), into the More menu at its right end. A new tool is one entry in `tools`.
 - `src/app/store.ts` zustand: screen, parked viewer, compare, project data, `selection`, focus/jump.
 
 ## Must-know facts (each cost real debugging)
@@ -223,7 +229,7 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   Shift+Tab steps the selection through everything under the last click (`hitsAt`; right-click lists it);
   on 3D, F turns the board over (top <-> bottom): half a turn about the screen's vertical laid flat on the board,
   through the board centre (from the side: the line of sight laid flat), eased (`flip`).
-- 3D with copper selected (`copper-view.ts`; toggle under the projection slider, Shift+S steps): Normal (default: the
+- 3D with copper selected (`copper-view.ts`; Copper in the View card, Shift+S steps): Normal (default: the
   copper drawn in the scene in the board's own copper colour (never another highlight colour), so parts and board cover it), Path view (all of it over a greyed board, the
   overlay pass), Single layer (the layer mode "only", highlight filtered to that layer). No net labels at rest: over highlighted
   copper that shows (`highlightedAt`), its name at the cursor; the selected nets' table (`SelectedNets` in View3d,

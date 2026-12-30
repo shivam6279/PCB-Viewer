@@ -6,7 +6,7 @@
 // Every soldered pad also gets a flat layer of solder over its bare copper, so it has solder's colour
 // where no joint can be shaped (no model, a slot, a ball grid, a model that does not reach the board).
 // The pins are found in the parts' own models, not named: a through-hole pin is whatever of the part
-// passes through the plated hole; metal is told from plastic as the Realistic look does (metal.ts).
+// passes through the plated hole; metal is told from plastic by metal.ts.
 // Pure apart from three.js maths: no DOM.
 import earcut from "earcut"
 import * as THREE from "three"

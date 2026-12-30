@@ -69,6 +69,7 @@ export interface Board3d {
 	colors: Board3dColors
 	bodies: Board3dBody[]
 	models: Board3dModel[]
+	silkClearance?: number // mm the silkscreen keeps from bare copper (View3dOptions); not in the file
 }
 
 const mils = (value: unknown) => Number.parseFloat(String(value ?? "0")) || 0

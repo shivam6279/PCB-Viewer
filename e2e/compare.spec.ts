@@ -115,6 +115,20 @@ test("compare two commits: badges, primary / secondary / diff, highlights", asyn
 	await expect(changes).toBeVisible({ timeout: 60_000 })
 	await shot(page, "primary")
 
+	// 3D: the Realistic look gives way with two boards side by side, and is back with one of them.
+	await page.getByRole("tab", { name: "3D" }).click()
+	await expect(page.locator('.view3d[data-status="ready"]')).toBeVisible({ timeout: 120_000 })
+	await page.getByRole("radio", { name: "Realistic" }).click()
+	await expect(page.locator('.view3d[data-look="up"]')).toBeVisible({ timeout: 60_000 })
+	await modes.getByRole("button", { name: "Both" }).click()
+	await expect(page.locator('.view3d[data-status="ready"]')).toHaveCount(2, { timeout: 120_000 })
+	await expect(page.locator(".view3d[data-look]")).toHaveCount(0)
+	await expect(a.getByRole("radio", { name: "Realistic" })).toBeDisabled()
+	await expect(b.getByRole("radio", { name: "Standard" })).toHaveAttribute("aria-checked", "true")
+	await shot(page, "3d")
+	await modes.getByRole("button", { name: "Primary" }).click()
+	await expect(page.locator('.view3d[data-look="up"]')).toBeVisible({ timeout: 90_000 })
+
 	// Stop comparing.
 	await page.getByRole("button", { name: "Stop comparing" }).click()
 	await expect(page).not.toHaveURL(/vs=/)

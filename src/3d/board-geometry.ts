@@ -8,7 +8,7 @@
 // surface, the board extending to -thickness).
 import * as ClipperNs from "clipper-lib"
 import earcut from "earcut"
-import type { PcbObject, PcbScene, Prim } from "../pcb/scene"
+import { primsBox, type PcbObject, type PcbScene, type Prim } from "../pcb/scene"
 import type { Board3d, StackLayer } from "./board3d"
 import { ARTWORK_CELL, ARTWORK_DRILLS, ARTWORK_OUTLINE } from "../diff/artwork-keys"
 
@@ -547,7 +547,7 @@ interface LayerCuts {
 	inDrill: CopperTrees["inDrill"]
 }
 type Box = [number, number, number, number]
-const boardCuts = new WeakMap<PcbScene, { drills: Drill[]; layers: Map<number, LayerCuts>; openings: Map<string, Paths64> }>()
+const boardCuts = new WeakMap<PcbScene, { drills: Drill[]; layers: Map<number, LayerCuts>; openings: Map<string, Paths64>; bare: Map<string, Paths64> }>()
 
 function boxOf(path: Path64): Box {
 	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
@@ -557,7 +557,7 @@ function boxOf(path: Path64): Box {
 
 function cutsOf(ctx: Context) {
 	let known = boardCuts.get(ctx.scene)
-	if (!known) boardCuts.set(ctx.scene, (known = { drills: drillsOf(ctx), layers: new Map(), openings: new Map() }))
+	if (!known) boardCuts.set(ctx.scene, (known = { drills: drillsOf(ctx), layers: new Map(), openings: new Map(), bare: new Map() }))
 	return known
 }
 
@@ -582,6 +582,48 @@ function openingsOf(ctx: Context, side: "top" | "bottom"): Paths64 | null {
 	let known = openings.get(side)
 	if (!known) openings.set(side, (known = maskOpenings(ctx, side, key, drills)))
 	return known
+}
+
+// Where no silkscreen is printed: the copper the solder mask leaves bare on a side, and so much round it. None
+// without a mask on that side (all its copper is bare then, and is printed on).
+const SILK_CLEARANCE = 0.15 // mm, unless the board's says otherwise
+function noSilk(ctx: Context, side: "top" | "bottom"): Paths64 {
+	const known = cutsOf(ctx).bare, clearance = ctx.board.silkClearance ?? SILK_CLEARANCE, key = `${side} ${clearance}`
+	let bare = known.get(key)
+	if (!bare) {
+		const { objects, beside } = nearSilk(ctx, side)
+		const paths = ([] as Paths64)
+		for (const o of objects) for (const p of o.prims) primPaths(p, paths)
+		// (Clipping slows with the square of the number of shapes: only those beside some silkscreen.)
+		const near = (paths: Paths64) => paths.filter(p => beside(boxOfPath(p)))
+		bare = paths.length ? near(run(ClipperLib.ClipType.ctIntersection, near(paths), near(openingsOf(ctx, side)!))) : paths
+		if (clearance > 0 && bare.length) bare = inflate(bare, (clearance / MM) * SCALE, false)
+		known.set(key, bare)
+	}
+	return bare
+}
+
+// The copper on a side that may be bare with silkscreen on it or closer than the clearance, and whether a box (mils)
+// comes that close to any.
+function nearSilk(ctx: Context, side: "top" | "bottom"): { objects: PcbObject[]; beside: (box: readonly number[]) => boolean } {
+	const CELL = 20 // mils
+	const [mask, silk, layer] = side === "top" ? ["TOPSOLDER", "TOPOVERLAY", ctx.copper[0]] as const : ["BOTTOMSOLDER", "BOTTOMOVERLAY", ctx.copper[ctx.copper.length - 1]] as const
+	const printed = new Set<string>(), both = new Set<string>()
+	// The grid cells a box reaches into, until one is found.
+	const some = ([x0, y0, x1, y1]: readonly number[], by: number, found: (cell: string) => boolean): boolean => {
+		for (let x = Math.floor((x0! - by) / CELL); x <= Math.floor((x1! + by) / CELL); x++) for (let y = Math.floor((y0! - by) / CELL); y <= Math.floor((y1! + by) / CELL); y++) if (found(`${x},${y}`)) return true
+		return false
+	}
+	const beside = (box: readonly number[]) => some(box, 0, cell => printed.has(cell))
+	if (!layer || !ctx.board.stack.some(l => l.kind === "mask" && l.key === mask)) return { objects: [], beside }
+	const by = (ctx.board.silkClearance ?? SILK_CLEARANCE) / MM + 1
+	for (const o of ctx.scene.objects) if (o.layer === silk) for (const p of o.prims) some(primsBox([p]), by, cell => !printed.add(cell))
+	if (!printed.size) return { objects: [], beside }
+	for (const o of ctx.scene.objects) {
+		const by = o.layer === mask ? 0 : o.mask?.[side]
+		if (by !== null && by !== undefined) some(o.bbox, Math.max(by, 0), cell => printed.has(cell) && !both.add(cell))
+	}
+	return { objects: ctx.scene.objects.filter(o => layersOf(ctx, o).includes(layer.key) && some(o.bbox, 0, cell => both.has(cell))), beside }
 }
 
 // Objects' copper on an outer layer that the solder mask leaves open: its outer face alone.
@@ -780,6 +822,32 @@ function copperMesh(ctx: Context, trees: CopperTrees, layer: StackLayer, kind: s
 	return m.empty ? null : m.mesh("copper", layer.key, kind)
 }
 
+// Silkscreen, per object type, just above the mask, kept off bare copper.
+export function silkMeshes(scene: PcbScene, board: Board3d): GeoMesh[] {
+	const ctx = context(scene, board)
+	const outline = boardOutline(ctx)
+	const meshes: GeoMesh[] = []
+	for (const side of ["top", "bottom"] as const) {
+		const key = side === "top" ? "TOPOVERLAY" : "BOTTOMOVERLAY"
+		const z = side === "top" ? SILK_LIFT : ctx.z(board.thickness) - SILK_LIFT
+		const byKind = new Map<string, Paths64>()
+		for (const o of scene.objects) {
+			if (o.layer !== key) continue
+			const k = kindOf(o)
+			let paths = byKind.get(k)
+			if (!paths) byKind.set(k, (paths = ([] as Paths64)))
+			for (const p of o.prims) primPaths(p, paths)
+		}
+		for (const [kind, paths] of byKind) {
+			const tree = difference(run(ClipperLib.ClipType.ctIntersection, union(paths), outline), noSilk(ctx, side))
+			const m = new MeshBuilder(ctx.cx, ctx.cy)
+			m.cap(tree, z, side === "top")
+			if (!m.empty) meshes.push(m.mesh("silk", key, kind))
+		}
+	}
+	return meshes
+}
+
 export function buildBoardGeometry(scene: PcbScene, board: Board3d): BoardGeometry {
 	const ctx = context(scene, board)
 	const meshes: GeoMesh[] = []
@@ -848,25 +916,7 @@ export function buildBoardGeometry(scene: PcbScene, board: Board3d): BoardGeomet
 		if (!m.empty) meshes.push(m.mesh("mask", layer.key, ""))
 	}
 
-	// Silkscreen, per object type, just above the mask.
-	for (const side of ["top", "bottom"] as const) {
-		const key = side === "top" ? "TOPOVERLAY" : "BOTTOMOVERLAY"
-		const z = side === "top" ? SILK_LIFT : ctx.z(board.thickness) - SILK_LIFT
-		const byKind = new Map<string, Paths64>()
-		for (const o of scene.objects) {
-			if (o.layer !== key) continue
-			const k = kindOf(o)
-			let paths = byKind.get(k)
-			if (!paths) byKind.set(k, (paths = ([] as Paths64)))
-			for (const p of o.prims) primPaths(p, paths)
-		}
-		for (const [kind, paths] of byKind) {
-			const tree = treeOf(run(ClipperLib.ClipType.ctIntersection, union(paths), outline))
-			const m = new MeshBuilder(ctx.cx, ctx.cy)
-			m.cap(tree, z, side === "top")
-			if (!m.empty) meshes.push(m.mesh("silk", key, kind))
-		}
-	}
+	meshes.push(...silkMeshes(scene, board))
 
 	// Plated barrels: a copper tube inside each plated hole, through the layers it spans.
 	meshes.push(...barrels(ctx, drills.filter(d => d.plated)))
@@ -1001,7 +1051,7 @@ export function outerLayers(
 			const paths = ([] as Paths64)
 			for (const o of scene.objects) if (o.layer === key) for (const p of o.prims) primPaths(p, paths)
 			if (!paths.length) return []
-			return regionsOf(treeOf(run(ClipperLib.ClipType.ctIntersection, union(paths), outline)))
+			return regionsOf(difference(run(ClipperLib.ClipType.ctIntersection, union(paths), outline), noSilk(ctx, key === "TOPOVERLAY" ? "top" : "bottom")))
 		}
 		const maskOf = (side: "top" | "bottom"): LayerRegion[] => {
 			const key = maskKey(side)

@@ -56,6 +56,7 @@ export interface PcbSceneComponent {
 	designator: string // physical (TVS1_CAN1): see physicalDesignators
 	logicalDesignator: string // as on the schematic sheet (TVS1)
 	uuid?: string // KiCad: the footprint's id
+	dnp?: boolean // KiCad: "do not populate"
 	sourceUniqueId: string
 	footprint: string
 	footprintDescription: string

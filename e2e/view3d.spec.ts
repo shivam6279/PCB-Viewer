@@ -538,11 +538,11 @@ test("solder joints are off at first; Solder Joints in the Objects panel builds 
 	expect((await solder()).shown).toBe(true)
 	await panel.getByRole("button", { name: "Hide Solder Joints" }).click()
 	expect((await solder()).shown).toBe(false)
-	// The Solder button over the view is the same switch.
-	const button = page.getByRole("button", { name: "Solder", exact: true })
-	await expect(button).toHaveAttribute("aria-pressed", "false")
+	// Solder in the View card is the same switch.
+	const button = page.getByRole("switch", { name: "Solder", exact: true })
+	await expect(button).toHaveAttribute("aria-checked", "false")
 	await button.click()
-	await expect(button).toHaveAttribute("aria-pressed", "true")
+	await expect(button).toHaveAttribute("aria-checked", "true")
 	expect((await solder()).shown).toBe(true)
 	await shot(page, "3d-solder")
 	await button.click()
@@ -614,7 +614,7 @@ test("a selected net shows in place at first; Path view shows all of it, Single 
 	expect(await state()).toMatchObject({ mute: 1, covered: 0.5, exposed: ["BOTTOM", "TOP"] })
 
 	// Path view: every layer of it, over the greyed board.
-	await toggle.getByRole("radio", { name: "Path view" }).click()
+	await toggle.getByRole("radio", { name: "Path" }).click()
 	await page.waitForTimeout(400)
 	expect(await state()).toMatchObject({ dimmed: 1, mute: 0, covered: null, exposed: null, over: true, parts: true })
 	expect((await state()).layers.length).toBeGreaterThan(2)
@@ -756,7 +756,7 @@ test("the selected nets' table: labels only while it is hovered, a row's copper 
 	await page.mouse.move(700, 850)
 	await expect(shown).toHaveCount(0)
 	// Path view: the border on every layer the net is on.
-	await page.getByRole("radio", { name: "Path view" }).click()
+	await page.getByRole("radio", { name: "Path" }).click()
 	await row("GND").hover()
 	await expect.poll(async () => (await border()).length, { timeout: 20_000 }).toBeGreaterThan(2)
 	await page.waitForTimeout(500)
@@ -766,65 +766,14 @@ test("the selected nets' table: labels only while it is hovered, a row's copper 
 	expect(await border()).toEqual([])
 })
 
-test("Realistic is loaded when chosen, settles with a part's box shown and with solder, and leaves the standard look as it was", async ({ page }) => {
-	const errors: string[] = []
-	page.on("pageerror", e => errors.push(e.message))
-	const loaded: string[] = []
-	page.on("request", r => /\/realistic[.-]/.test(r.url()) && loaded.push(r.url()))
+test("the gear's silkscreen clearance draws the silkscreen anew, and is remembered", async ({ page }) => {
 	await openCubli3d(page)
-	const inEngine = <T>(fn: (e: any) => T) => page.evaluate(`(${fn})(document.querySelector(".view3d-canvas").__view3d)`) as Promise<T>
-	const settled = () => expect.poll(() => inEngine(e => e.refined), { timeout: 30_000 }).toBe(true)
-	// The drawn picture in a coarse grid of colours
-	const picture = () => inEngine(e => {
-		e.render()
-		const c = document.createElement("canvas")
-		c.width = 80
-		c.height = 40
-		const g = c.getContext("2d")!
-		g.drawImage(e.canvas, 0, 0, 80, 40)
-		return Array.from(g.getImageData(0, 0, 80, 40).data)
-	})
-	const apart = (a: number[], b: number[]) => a.reduce((s, v, i) => s + Math.abs(v - b[i]!), 0) / a.length
-	const before = await picture()
-	expect(loaded).toEqual([])
-
-	await page.getByRole("radio", { name: "Realistic" }).click()
-	await expect.poll(() => inEngine(e => !!e.look)).toBe(true)
-	expect(loaded.length).toBeGreaterThan(0)
-	await settled()
-	expect(apart(before, await picture())).toBeGreaterThan(5)
-	await shot(page, "3d-realistic")
-
-	// Looking into the glare: the picture only gets finer as it settles, its light stays where it is.
-	await inEngine(e => {
-		e.viewBefore = e.getView()
-		const v = e.fitView(e.scene.bounds, "top")
-		const tilt = v.quaternion.clone().set(Math.sin(0.15), 0, 0, Math.cos(0.15))
-		e.setView({ ...v, distance: v.distance * 0.5, quaternion: tilt })
-	})
-	const lit = () => inEngine(e => e.look.lamps.map((l: any) => l.position.toArray().join()))
-	const moving = await picture(), lamps = await lit()
-	await settled()
-	expect(await lit()).toEqual(lamps)
-	expect(apart(moving, await picture())).toBeLessThan(1)
-	await inEngine(e => e.setView(e.viewBefore))
-
-	// Materials that three.js marks as changed every frame (see-through, two-sided) do not keep it from settling.
-	await inEngine(e => e.setLooks(new Set([0]), new Set([1, 2])))
-	await settled()
-	await inEngine(e => e.setLooks(new Set(), new Set()))
-	await page.locator(".docbar-tool", { hasText: "Objects" }).click()
-	const panel = page.getByRole("complementary", { name: "Objects", exact: true })
-	await panel.locator('[data-kind="solder"]').hover()
-	await panel.getByRole("button", { name: "Show Solder Joints" }).click()
-	await expect.poll(() => inEngine(e => e.solder.children.length), { timeout: 30_000 }).toBeGreaterThan(100)
-	await settled()
-	await shot(page, "3d-realistic-solder")
-	await panel.getByRole("button", { name: "Hide Solder Joints" }).click()
-
-	await page.locator(".docbar-tool", { hasText: "Objects" }).click()
-	await page.getByRole("radio", { name: "Standard" }).click()
-	expect(await inEngine(e => e.look)).toBeNull()
-	expect(apart(before, await picture())).toBeLessThan(0.5)
-	expect(errors).toEqual([])
+	const silk = () => page.evaluate(() => (document.querySelector(".view3d-canvas") as any).__view3d.board.meshes.filter((m: any) => m.userData.role === "silk").map((m: any) => m.uuid).join())
+	const before = await silk()
+	await page.getByRole("button", { name: "Preferences" }).click()
+	const clearance = page.getByLabel("Silkscreen clearance from bare copper")
+	await expect(clearance).toHaveValue("0.15")
+	await clearance.fill("0.4")
+	await expect.poll(silk, { timeout: 20_000 }).not.toBe(before)
+	expect(await page.evaluate(() => localStorage.getItem("view3d.silkClearance"))).toBe("0.4")
 })

@@ -224,9 +224,9 @@ export function Viewer() {
 					}
 				}
 			: undefined
-	const modeBar = compare ? (
-		<>
-			{secondary && <DeltaBar deltas={found} here={flip ? "B" : "A"} there={flip ? "A" : "B"} focus={focus?.area ?? null} onFocus={area => setFocus(f => ({ area, seq: (f?.seq ?? 0) + 1 }))} />}
+	const compareTools = compare && {
+		deltas: secondary && <DeltaBar deltas={found} here={flip ? "B" : "A"} there={flip ? "A" : "B"} focus={focus?.area ?? null} onFocus={area => setFocus(f => ({ area, seq: (f?.seq ?? 0) + 1 }))} />,
+		view: (
 			<div className="mode-bar" role="group" aria-label="Compare view">
 				{(["primary", "secondary", "diff"] as const).map(m => (
 					<button key={m} aria-pressed={mode === m} disabled={!secondary} onClick={() => useAppStore.getState().setCompareMode(m)}>
@@ -234,8 +234,8 @@ export function Viewer() {
 					</button>
 				))}
 			</div>
-		</>
-	) : null
+		),
+	}
 
 	return (
 		<div className={`viewer${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
@@ -276,7 +276,7 @@ export function Viewer() {
 				</div>
 			)}
 			<main className="main">
-				<DocBar project={shown.project} tab={tab} activeSheetId={activeSheetId} onTab={setTab} onSelectSheet={selectSheet} right={modeBar} pdf={{ busy: pdfBusy, onExport: exportPdf && (() => setPdfDialog(true)) }} />
+				<DocBar project={shown.project} tab={tab} activeSheetId={activeSheetId} onTab={setTab} onSelectSheet={selectSheet} compare={compareTools ?? undefined} pdf={{ busy: pdfBusy, onExport: exportPdf && (() => setPdfDialog(true)) }} />
 				<div className="main-body">
 					{mode === "diff" && sideA && sideB ? (
 						<DiffArea tab={tab} activeSheetId={activeSheetId} activePcbPath={activePcbPath} a={sideA} b={sideB} mark={deltaMark} links={links!} />

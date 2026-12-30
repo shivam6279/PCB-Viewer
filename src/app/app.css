@@ -56,11 +56,11 @@ button { font: inherit; color: inherit; }
 .tree-label { overflow: hidden; text-overflow: ellipsis; }
 .tree-warn { color: var(--warning); }
 
-.main { display: grid; grid-template-rows: var(--docbar-height) 1fr; min-width: 0; }
-.docbar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 12px; border-bottom: 1px solid var(--border); }
+.main { display: grid; grid-template-rows: var(--docbar-height) 1fr; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.docbar { display: flex; align-items: center; min-width: 0; padding: 0 12px; border-bottom: 1px solid var(--border); }
 .docbar select { background: none; color: var(--text); border: 0; font: inherit; max-width: 360px; }
 .docbar select option { background: var(--bg-chrome); }
-.tabs { display: flex; height: 100%; }
+.tabs { display: flex; flex: none; height: 100%; }
 .tab { background: none; border: 0; padding: 0 12px; cursor: pointer; font-weight: 600; }
 .tab[aria-selected="true"] { background: var(--bg-selected); }
 .tab:disabled { color: var(--text-disabled); cursor: default; }
@@ -238,7 +238,7 @@ button { font: inherit; color: inherit; }
 .projection-toggle button[aria-checked="true"] { color: #fff; }
 .projection-toggle button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .projection-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 13px; background: var(--accent); transition: transform 0.2s cubic-bezier(0.3, 0.7, 0.4, 1); }
-.projection-toggle[data-value="orthographic"] .projection-thumb, .look-toggle[data-value="realistic"] .projection-thumb { transform: translateX(100%); }
+.projection-toggle[data-value="orthographic"] .projection-thumb { transform: translateX(100%); }
 .solder-toggle { border: 3px solid transparent; padding: 5px 14px; border-radius: 16px; background: rgba(40, 40, 40, 0.82); background-clip: border-box; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); backdrop-filter: blur(4px); color: var(--text-dim); font: inherit; font-size: var(--font-size-ui); cursor: pointer; transition: color 0.18s ease, background-color 0.18s ease; }
 .solder-toggle:hover { color: var(--text); }
 .solder-toggle[aria-pressed="true"] { background-color: var(--accent); color: #fff; }
@@ -252,6 +252,50 @@ button { font: inherit; color: inherit; }
 .net-table td:first-child { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
 .net-table td:last-child { text-align: right; color: var(--text-dim); }
 .net-table tbody tr:hover { background: rgba(255, 255, 255, 0.14); }
+/* Beside the View card (its right edge: ViewCard.tsx). */
+.view-card ~ .copper-bar { top: 12px; left: calc(var(--card-right, 288px) + 8px); transition: none; }
+/* The View card, in the look of the PCB view's Layers card (.pcb-legend). */
+.view-card { left: 12px; top: 12px; width: 276px; }
+.view-card.folded { width: auto !important; }
+.view-card-title { font-weight: 600; }
+.view-card-note { color: var(--text-dim); }
+.view-card .pcb-legend-head { position: relative; }
+.view-card.folded .pcb-legend-head { border-bottom: 0; gap: 8px; }
+.view-card .pcb-legend-list { padding: 0; }
+.view-card-run { position: absolute; left: 0; bottom: -1px; height: 1px; background: #8fbbe6; }
+.view-card.folded .view-card-run { left: 6px; max-width: calc(100% - 12px); }
+.view-card-part { display: grid; gap: 2px; padding: 6px 10px 8px; }
+.view-card-part + .view-card-part { border-top: 1px solid var(--float-rule); }
+.view-card-row { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; min-height: 26px; }
+.view-card-row > .name { color: rgba(232, 232, 232, 0.72); white-space: nowrap; }
+.view-card .measure-modes > button { flex: 1; padding: 2px 0; color: rgba(232, 232, 232, 0.72); font-weight: 400; text-align: center; white-space: nowrap; }
+.view-card .measure-modes > button[aria-checked="true"] { color: #fff; }
+.view-card-slide { display: grid; grid-template-columns: minmax(0, 1fr) 40px; align-items: center; }
+.view-card-slide output { text-align: right; font-variant-numeric: tabular-nums; }
+.view-card input[type="range"] { appearance: none; width: 100%; height: 16px; margin: 0; background: none; cursor: pointer; }
+.view-card input[type="range"]::-webkit-slider-runnable-track { height: 2px; border-radius: 1px; background: linear-gradient(to right, #6fa3d4 var(--at), rgba(255, 255, 255, 0.22) var(--at)); }
+.view-card input[type="range"]::-webkit-slider-thumb { appearance: none; width: 10px; height: 10px; margin-top: -4px; border-radius: 50%; background: var(--text); }
+.view-card input[type="range"]:hover::-webkit-slider-thumb { background: #fff; }
+.view-card-switch { justify-self: start; position: relative; width: 26px; height: 14px; padding: 0; border: 0; border-radius: 7px; background: rgba(255, 255, 255, 0.2); cursor: pointer; }
+.view-card-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--text); transition: transform 0.12s ease; }
+.view-card-switch[aria-checked="true"] { background: var(--accent); }
+.view-card-switch[aria-checked="true"]::after { transform: translateX(12px); background: #fff; }
+.view-card :is(button, input):disabled { opacity: 0.45; cursor: default; }
+.view-card :is(button, input):focus-visible { outline: 2px solid #8fbbe6; outline-offset: 1px; }
+.view-card-reset { justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 26px; margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 3px; background: none; color: rgba(232, 232, 232, 0.72) !important; cursor: pointer; }
+.view-card-reset:enabled:hover { background: rgba(255, 255, 255, 0.1); color: #fff !important; }
+@media (prefers-reduced-motion: reduce) { .view-card-switch::after { transition: none; } }
+/* While a snapshot is taken nothing in the view may change. */
+.view3d-hold { position: absolute; inset: 0; z-index: 2; cursor: progress; }
+/* The lights in small, while one of their sliders is held (realistic/lamps.ts). */
+.light-set { position: absolute; right: 12px; bottom: 12px; z-index: 2; box-sizing: border-box; pointer-events: none; border: 1px solid var(--float-border); box-shadow: var(--float-shadow); }
+.view3d.looking .measure-overlay { display: none; }
+.shot-tool { font-variant-numeric: tabular-nums; }
+.shot-tool:disabled { color: var(--text-disabled); cursor: default; }
+.shot-menu { min-width: 0 !important; }
+.shot-menu .pick-menu-row { width: 100%; border: 0; background: none; color: inherit; font: inherit; line-height: var(--row-height); }
+.shot-menu .pick-menu-row:is(:hover, :focus-visible) { background: var(--bg-raised); outline: 0; }
+.shot-menu .pick-menu-kind { width: 24px; color: var(--text); font-size: inherit; }
 .copper-toggle { grid-template-columns: repeat(3, 1fr); }
 .copper-toggle .projection-thumb { width: calc((100% - 6px) / 3); }
 .copper-toggle[data-value="path"] .projection-thumb { transform: translateX(100%); }
@@ -302,18 +346,41 @@ button { font: inherit; color: inherit; }
 .inspector-action:hover { border-color: #5a5a5a; }
 .docbar-tool { display: inline-flex; align-items: center; gap: 6px; height: 100%; background: none; border: 0; padding: 0 10px; cursor: pointer; color: var(--text); font: inherit; }
 .docbar-tool.on { background: var(--bg-selected); }
-.docbar-left { display: flex; align-items: center; height: 100%; min-width: 0; }
-/* The gear's hotkey list, in a window (the stackup dialog's frame) */
-.docbar-right { display: flex; align-items: center; justify-content: flex-end; gap: 8px; height: 100%; }
-.stackup-dialog.hotkeys-dialog { width: min(480px, 100%); }
+/* Both sides alike, so the tabs stand in the middle until one side needs more (its min-width). */
+.docbar-left { display: flex; flex: 1 1 0; align-items: center; height: 100%; }
+.docbar-item { display: flex; flex: none; align-items: center; gap: 8px; height: 100%; white-space: nowrap; }
+.docbar-item[data-item="sheet"] { flex: 0 1 auto; min-width: 0; }
+.docbar-item .menu-only { display: none; }
+/* Even the tabs and the More button alone are short of room */
+.docbar.tight { padding: 0; }
+.docbar.tight .tab { padding: 0 5px; }
+.docbar.tight .docbar-tool { padding: 0 6px; }
+.docbar-more { position: relative; flex: none; height: 100%; }
+.docbar-menu { position: absolute; z-index: 40; top: calc(100% + 4px); right: 0; min-width: 200px; max-width: min(420px, calc(100vw - 24px)); max-height: calc(100vh - 110px); overflow: auto; padding: 4px; background: var(--bg-chrome); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.docbar-menu .docbar-tool, .docbar-menu .sheet-picker-button { width: 100%; max-width: none; height: 32px; padding: 0 10px; border-radius: 4px; white-space: nowrap; }
+.docbar-menu .docbar-tool:hover:enabled { background: var(--bg-raised); }
+.docbar-menu .docbar-tool.on { background: var(--bg-selected); }
+.docbar-menu .docbar-tool:disabled { color: var(--text-disabled); cursor: default; }
+.docbar-menu .sheet-picker { height: auto; }
+.docbar-menu .sheet-picker-button svg { margin-left: auto; }
+.docbar-menu .sheet-picker-list { position: static; margin: 2px 0 4px; box-shadow: none; }
+.docbar-menu-item[data-item="deltas"], .docbar-menu-item[data-item="compare"] { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; }
+/* The gear's preferences and hotkey list, in a window (the stackup dialog's frame) */
+.docbar-right { display: flex; flex: 1 1 0; min-width: max-content; align-items: center; justify-content: flex-end; gap: 8px; height: 100%; }
+.stackup-dialog.hotkeys-dialog { display: flex; flex-direction: column; width: min(480px, 100%); }
 .hotkeys-dialog .stackup-head .grow { flex: 1; }
-.hotkeys-list { display: grid; gap: 7px; margin: 0; padding: 14px 18px 16px; overflow: auto; }
+.preferences-section { padding: 14px 18px 0; font-weight: 600; }
+.preferences-section.ruled { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.preferences-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 18px 12px; border-bottom: 1px solid var(--border); color: var(--text-dim); }
+.preferences-value { display: inline-flex; align-items: center; gap: 6px; }
+.preferences-value input { width: 72px; padding: 4px 6px; background: var(--bg-raised); border: 1px solid var(--border); border-radius: 4px; color: var(--text); font: inherit; text-align: right; }
+.hotkeys-list { display: grid; gap: 7px; margin: 12px 0; padding: 0 18px; overflow: auto; }
 .hotkeys-row { display: grid; grid-template-columns: 9.5em 1fr; gap: 14px; }
 .hotkeys-row dt { color: var(--text); font-weight: 600; white-space: nowrap; }
 .hotkeys-row dd { margin: 0; color: var(--text-dim); }
 /* The schematic's sheet picker: name and arrow one button; the list's rows rounded */
-.sheet-picker { position: relative; height: 100%; }
-.sheet-picker-button { display: inline-flex; align-items: center; gap: 6px; height: 100%; max-width: 380px; padding: 0 10px; background: none; border: 0; color: var(--text); font: inherit; cursor: pointer; }
+.sheet-picker { position: relative; min-width: 0; height: 100%; }
+.sheet-picker-button { display: inline-flex; align-items: center; gap: 6px; height: 100%; max-width: min(380px, 100%); padding: 0 10px; background: none; border: 0; color: var(--text); font: inherit; cursor: pointer; }
 .sheet-picker-button:hover, .sheet-picker-button.on { background: var(--bg-raised); }
 .sheet-picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-picker-button svg { flex: none; color: var(--text-dim); }

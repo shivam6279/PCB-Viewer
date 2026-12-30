@@ -1,4 +1,4 @@
-// Which of a part's colours are metal, for the Realistic look: a STEP model names no materials, so it is told
+// Which of a part's colours are metal: a STEP model names no materials, so it is told
 // from the colour, how much of the part has it, what else is on the part, and the kind of part. Pure.
 export interface PartColor {
 	rgb: readonly [number, number, number] // linear, 0..1

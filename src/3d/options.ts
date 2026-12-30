@@ -15,21 +15,31 @@ export interface View3dOptions {
 	reverseZoom: boolean
 	hiddenKinds: string[] // object types not shown at first
 	background: Rgb | null // null: the viewer's own grey
-	look: Look3d
+	silkClearance: number // mm the silkscreen keeps from copper the solder mask leaves bare
 }
 
-// standard: even light, plain colours; realistic: lamps, shadows, reflections (realistic.ts)
-export type Look3d = "standard" | "realistic"
+export const SILK_CLEARANCE = 0.15
+export const MAX_SILK_CLEARANCE = 2
+const SILK_KEY = "view3d.silkClearance"
 
-// The look chosen last, remembered in this browser.
-const LOOK_KEY = "view3d.look"
-function storedLook(): Pick<View3dOptions, "look"> {
+function storedSilkClearance(): number {
 	try {
-		const raw = JSON.parse(localStorage.getItem(LOOK_KEY) ?? "null") as Partial<View3dOptions> | null
-		return { look: raw?.look === "realistic" ? "realistic" : "standard" }
+		const v = Number.parseFloat(localStorage.getItem(SILK_KEY) ?? "")
+		return v >= 0 && v <= MAX_SILK_CLEARANCE ? v : SILK_CLEARANCE
 	} catch {
-		return { look: "standard" } // storage blocked or unreadable
+		return SILK_CLEARANCE // (no storage, or a worker)
 	}
+}
+
+// Changed in the preferences (the doc bar's gear): remembered in this browser.
+export function setSilkClearance(mm: number) {
+	const silkClearance = Math.min(MAX_SILK_CLEARANCE, Math.max(0, mm))
+	try {
+		localStorage.setItem(SILK_KEY, `${silkClearance}`)
+	} catch {
+		// storage blocked: the choice lasts this visit only
+	}
+	useView3dOptions.setState({ silkClearance })
 }
 
 export const useView3dOptions = create<View3dOptions>(() => ({
@@ -45,17 +55,8 @@ export const useView3dOptions = create<View3dOptions>(() => ({
 	reverseZoom: false,
 	hiddenKinds: ["solder"], // (built only when first shown)
 	background: null,
-	...storedLook(),
+	silkClearance: storedSilkClearance(),
 }))
-
-export function setLook(look: Look3d) {
-	useView3dOptions.setState({ look })
-	try {
-		localStorage.setItem(LOOK_KEY, JSON.stringify({ look }))
-	} catch {
-		// storage blocked: the choice lasts this visit only
-	}
-}
 
 // Whether the hover setting covers copper of this kind (PcbObject.kind).
 export function hoverCovers(o: View3dOptions, kind: string): boolean {

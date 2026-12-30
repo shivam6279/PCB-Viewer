@@ -12,6 +12,7 @@ export interface BoardLayers {
 	group: THREE.Group
 	meshes: THREE.Mesh[] // userData: { role, layer, kind }
 	materials: THREE.Material[]
+	add(m: GeoMesh): THREE.Mesh // one more, in its role's material
 }
 
 // How much of the board's edge the dielectric covers: the copper layers inside show through as
@@ -66,7 +67,7 @@ export function buildBoardLayers(meshes: GeoMesh[], c: Board3dColors, dimmer: Di
 
 	const group = new THREE.Group()
 	const out: THREE.Mesh[] = []
-	for (const m of meshes) {
+	const add = (m: GeoMesh) => {
 		let material: THREE.Material
 		switch (m.role) {
 			case "copper":
@@ -96,8 +97,10 @@ export function buildBoardLayers(meshes: GeoMesh[], c: Board3dColors, dimmer: Di
 		mesh.matrixAutoUpdate = false
 		group.add(mesh)
 		out.push(mesh)
+		return mesh
 	}
-	return { group, meshes: out, materials: [copper, barrel, edge, npth, surfaceTop, surfaceBottom, maskTop, maskBottom, silkTop, silkBottom, paintCopper, paintTop, paintBottom] }
+	for (const m of meshes) add(m)
+	return { group, meshes: out, add, materials: [copper, barrel, edge, npth, surfaceTop, surfaceBottom, maskTop, maskBottom, silkTop, silkBottom, paintCopper, paintTop, paintBottom] }
 }
 
 // A copper slab's side walls, a shade under its faces.

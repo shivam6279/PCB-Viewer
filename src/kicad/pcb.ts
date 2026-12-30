@@ -393,6 +393,7 @@ export function kicadScene(root: SNode): PcbScene {
 			designator: reference,
 			logicalDesignator: reference,
 			uuid: uuidOf(fp),
+			dnp: atoms(child(fp, "attr")).includes("dnp"),
 			// "/<sheet uuid>/<symbol uuid>": the compile's source path is the same, "\\"-joined.
 			sourceUniqueId: (field(fp, "path") ?? "").replaceAll("/", "\\"),
 			footprint: footprintName(atom(fp) ?? ""),

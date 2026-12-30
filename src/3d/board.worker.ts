@@ -10,7 +10,8 @@ import type { PcbScene } from "../pcb/scene"
 import type { ModelFiles } from "../kicad/board3d"
 import { fetchLibraryModel } from "../kicad/library-models"
 import type { Board3d } from "./board3d"
-import { buildBoardGeometry, buildHighlightGeometry, type GeoMesh } from "./board-geometry"
+import { exposeVias } from "./exposed-vias"
+import { buildBoardGeometry, buildHighlightGeometry, silkMeshes, type GeoMesh } from "./board-geometry"
 import { estimateStep, exportPreview, exportStep, type StepEstimate, type StepExportOptions } from "./step-export/export-step"
 import type { StepQuality } from "./step-export/options"
 
@@ -38,18 +39,26 @@ function withBvh(m: GeoMesh): GeoMesh {
 const api = {
 	open(bytes: Uint8Array, where?: ModelFiles, read?: ReadFile): Board3d {
 		doc = openBoard(bytes)
-		scene = doc.scene()
+		scene = exposeVias(doc.scene())
 		board = doc.board3d(where ?? null)
 		readFile = read ?? null
 		models = null
 		estimates.clear()
 		return board
 	},
-	geometry() {
+	geometry(silkClearance: number) {
 		if (!scene || !board) throw new Error("No board open")
+		clearSilk(silkClearance)
 		const g = buildBoardGeometry(scene, board)
 		g.meshes = g.meshes.map(withBvh)
 		return transfer(g, buffersOf(g.meshes))
+	},
+	// The silkscreen alone again, this far (mm) from bare copper.
+	silkscreen(clearance: number) {
+		if (!scene || !board) throw new Error("No board open")
+		clearSilk(clearance)
+		const meshes = silkMeshes(scene, board).map(withBvh)
+		return transfer(meshes, buffersOf(meshes))
 	},
 	async stepModel(key: string) {
 		const bytes = await modelBytes(key)
@@ -74,8 +83,9 @@ const api = {
 	},
 	// The board's own solids as the export writes them with these settings, as the view shows them (see
 	// exportPreview). Run on a worker of its own (see prefetch), never behind the size estimate.
-	exportPreview(options: StepExportOptions) {
+	exportPreview(options: StepExportOptions, silkClearance: number) {
 		if (!scene || !board) throw new Error("No board open")
+		clearSilk(silkClearance)
 		const meshes = exportPreview(scene, board, options)
 		return transfer(meshes, buffersOf(meshes))
 	},
@@ -83,6 +93,11 @@ const api = {
 		const meshes = scene && board ? buildHighlightGeometry(scene, board, ids) : []
 		return transfer(meshes, buffersOf(meshes))
 	},
+}
+function clearSilk(mm: number) {
+	if (board!.silkClearance === mm) return
+	board!.silkClearance = mm
+	estimates.clear()
 }
 async function modelBytes(key: string): Promise<Uint8Array | null> {
 	if (!doc) return null
