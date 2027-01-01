@@ -1,5 +1,6 @@
 // Geometry shared by the KiCad board and schematic readers: units, KiCad's three-point arcs, and
 // stroke-font text laid out the way KiCad anchors it (centred unless justified).
+import { arcSteps } from "../pcb/curves"
 import { strokeText, type Prim } from "../pcb/scene"
 
 export const MILS_PER_MM = 1 / 0.0254
@@ -22,10 +23,10 @@ export function arcThrough(sx: number, sy: number, mx: number, my: number, ex: n
 }
 
 // Points along an arc from (sx, sy) about (cx, cy), sweeping `sweep` degrees (+ CCW), excluding the start.
-export function arcPoints(cx: number, cy: number, sx: number, sy: number, sweep: number, stepDeg = 6): number[] {
+export function arcPoints(cx: number, cy: number, sx: number, sy: number, sweep: number): number[] {
 	const r = Math.hypot(sx - cx, sy - cy)
 	const a0 = Math.atan2(sy - cy, sx - cx)
-	const steps = Math.max(2, Math.ceil(Math.abs(sweep) / stepDeg))
+	const steps = Math.max(2, arcSteps(r, (sweep * Math.PI) / 180))
 	const out: number[] = []
 	for (let k = 1; k <= steps; k++) {
 		const a = a0 + ((sweep * Math.PI) / 180) * (k / steps)
@@ -34,7 +35,8 @@ export function arcPoints(cx: number, cy: number, sx: number, sy: number, sweep:
 	return out
 }
 
-export function circleRing(cx: number, cy: number, r: number, steps = 48): number[] {
+export function circleRing(cx: number, cy: number, r: number): number[] {
+	const steps = arcSteps(r, 2 * Math.PI)
 	const out: number[] = []
 	for (let k = 0; k < steps; k++) out.push(cx + r * Math.cos((2 * Math.PI * k) / steps), cy + r * Math.sin((2 * Math.PI * k) / steps))
 	return out

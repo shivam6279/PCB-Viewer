@@ -3,6 +3,7 @@
 // body: an embedded STEP model placed on the board, or an extruded outline. Runs in the parse worker;
 // plain data. Lengths are board mils (absolute, as in the PCB scene), angles degrees.
 import type { AltiumBinaryPcbDoc } from "altiumts"
+import { arcSteps } from "../pcb/curves"
 import { copperKeyOfId } from "../pcb/stackup"
 
 export type Rgb = [number, number, number] // 0..1
@@ -230,7 +231,7 @@ export async function stepBytes(doc: AltiumBinaryPcbDoc, key: string): Promise<U
 }
 
 // A body's outline: its vertex list (straight edges and arcs) as rings of x,y.
-function bodyContour(b: any): number[][] {
+export function bodyContour(b: any): number[][] {
 	const get = (k: string): string | undefined => b.items.find((i: any) => i.key === k)?.value
 	const ring: number[] = []
 	for (let k = 0; ; k++) {
@@ -247,7 +248,7 @@ function bodyContour(b: any): number[][] {
 			if (sweep < 1e-3) sweep = 360
 			const a0 = Math.atan2(y - cy, x - cx)
 			const a1 = a0 + (sweep * Math.PI) / 180
-			const steps = Math.max(2, Math.ceil(Math.abs(a1 - a0) / (Math.PI / 12)))
+			const steps = Math.max(2, arcSteps(r, a1 - a0))
 			for (let s = 1; s < steps; s++) {
 				const a = a0 + ((a1 - a0) * s) / steps
 				ring.push(cx + r * Math.cos(a), cy + r * Math.sin(a))

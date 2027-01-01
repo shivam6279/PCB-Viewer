@@ -3,6 +3,7 @@
 // the result is plain data. Coordinates are board mils (absolute, y up); origin gives the board's
 // user origin for the mm figures in the panels.
 import { getPcbRegionGeometry, type AltiumBinaryPcbDoc } from "altiumts"
+import { arcSteps } from "./curves"
 import { describeLayer, type PcbLayer } from "./layers"
 import { STROKE_GLYPHS } from "./stroke-font"
 import { physicalDesignators } from "../parse/extract-pcb"
@@ -49,13 +50,11 @@ export interface PcbObject {
 	paste?: { top: number | null; bottom: number | null }
 	width?: number // track / arc width, mils
 	length?: number // track / arc length, mils
-	uuid?: string // KiCad: the board item's id (a zone's filled pieces share theirs)
 }
 
 export interface PcbSceneComponent {
 	designator: string // physical (TVS1_CAN1): see physicalDesignators
 	logicalDesignator: string // as on the schematic sheet (TVS1)
-	uuid?: string // KiCad: the footprint's id
 	dnp?: boolean // KiCad: "do not populate"
 	sourceUniqueId: string
 	footprint: string
@@ -224,9 +223,8 @@ export function buildPcbScene(doc: AltiumBinaryPcbDoc): PcbScene {
 	}
 
 	// Board shape.
-	const outlinePoints: { x: number; y: number }[] = d.boardGeometry?.outline?.points ?? []
-	const outline = outlinePoints.flatMap(p => [p.x, p.y])
-	const cutouts: number[][] = (d.boardGeometry?.cutouts ?? []).map((c: any) => (c.outline?.points ?? []).flatMap((p: any) => [p.x, p.y]))
+	const outline = contourRing(d.boardGeometry?.outline)
+	const cutouts: number[][] = (d.boardGeometry?.cutouts ?? []).map((c: any) => contourRing(c.outline))
 	const outlinePath = contourPath(d.boardGeometry?.outline)
 	const cutoutPaths = (d.boardGeometry?.cutouts ?? []).map((c: any) => contourPath(c.outline))
 	let bounds = boxOfRing(outline)
@@ -423,9 +421,10 @@ export function rectPoly(cx: number, cy: number, w: number, h: number, rot: numb
 			[-w / 2 + r, h / 2 - r, 90],
 			[-w / 2 + r, -h / 2 + r, 180],
 		]
+		const steps = arcSteps(r, Math.PI / 2)
 		for (const [ox, oy, start] of corners)
-			for (let k = 0; k <= 6; k++) {
-				const a = ((start + k * 15) * Math.PI) / 180
+			for (let k = 0; k <= steps; k++) {
+				const a = ((start + (k * 90) / steps) * Math.PI) / 180
 				pts.push([ox + r * Math.cos(a), oy + r * Math.sin(a)])
 			}
 	}
@@ -450,8 +449,7 @@ function transform(pts: [number, number][], cx: number, cy: number, rot: number)
 function regionPrim(r: any): Prim | null {
 	try {
 		const g = getPcbRegionGeometry(r)
-		const ring = (c: { points: { x: number; y: number }[] }) => c.points.flatMap(p => [p.x, p.y])
-		const rings = [ring(g.outline), ...g.holes.map(ring)].filter(x => x.length >= 6)
+		const rings = [contourRing(g.outline), ...g.holes.map(contourRing)].filter(x => x.length >= 6)
 		return rings.length ? { t: "poly", rings } : null
 	} catch {
 		return null
@@ -480,6 +478,32 @@ function contourPath(contour: any): ContourSeg[] {
 	}
 	const first = out[0], last = out[out.length - 1]
 	if (out.length > 1 && first && last && Math.hypot(first.x - last.x, first.y - last.y) < 1e-3 && !last.arc) out.pop()
+	return out
+}
+
+// The same contour as a ring of points, its arcs cut finely (see curves.ts).
+export function contourRing(contour: any): number[] {
+	const out: number[] = []
+	const add = (x: number, y: number) => {
+		const n = out.length
+		if (n && Math.hypot(out[n - 2]! - x, out[n - 1]! - y) < 1e-4) return
+		out.push(x, y)
+	}
+	for (const v of contour?.vertices ?? []) {
+		const a = v.arc
+		if (!a) {
+			add(v.position.x, v.position.y)
+			continue
+		}
+		const at = (deg: number): [number, number] => [a.center.x + a.radiusMils * Math.cos((deg * Math.PI) / 180), a.center.y + a.radiusMils * Math.sin((deg * Math.PI) / 180)]
+		const from = ([x, y]: [number, number]) => Math.hypot(x - v.position.x, y - v.position.y)
+		const sweep = (((a.endAngleDegrees - a.startAngleDegrees) % 360) + 360) % 360 || 360
+		const forward = from(at(a.startAngleDegrees)) <= from(at(a.endAngleDegrees))
+		const steps = Math.max(2, arcSteps(a.radiusMils, (sweep * Math.PI) / 180))
+		for (let k = 0; k <= steps; k++) add(...at(forward ? a.startAngleDegrees + (sweep * k) / steps : a.endAngleDegrees - (sweep * k) / steps))
+	}
+	const n = out.length
+	if (n > 2 && Math.hypot(out[0]! - out[n - 2]!, out[1]! - out[n - 1]!) < 1e-4) out.length = n - 2
 	return out
 }
 

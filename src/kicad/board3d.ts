@@ -18,9 +18,6 @@ const MM = 0.0254
 export interface ModelFiles {
 	boardPath: string // the .kicad_pcb, source-relative
 	files: string[] // every file of the source
-	// Set by a host that knows where every model is (KiCad itself): the path as a footprint names it -> the
-	// file to read. A model it does not list does not exist; nothing is looked for or downloaded.
-	resolved?: Record<string, string>
 }
 
 const KICAD_COLORS: Record<string, Rgb> = {
@@ -200,8 +197,8 @@ export function kicadBoard3d(root: SNode, scene: PcbScene, where: ModelFiles | n
 				key = `embed:${name}`
 			} else {
 				// A file of the project first (a copy kept with it wins), else KiCad's own library.
-				const file = where?.resolved ? (where.resolved[path] ?? null) : findFile(path)
-				const lib = file || where?.resolved ? null : libraryModel(path, boardMajor)
+				const file = findFile(path)
+				const lib = file ? null : libraryModel(path, boardMajor)
 				if (file) key = `file:${file}`
 				else if (lib) key = `lib:${lib.major}:${boardMajor}:${lib.path}`
 			}

@@ -227,22 +227,6 @@ button { font: inherit; color: inherit; }
 .view3d { position: relative; overflow: hidden; cursor: default; touch-action: none; user-select: none; background: #cccccc; }
 .view3d-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .view3d-loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 10px; min-width: 240px; padding: 28px 32px; background: var(--bg-chrome); color: var(--text); border-radius: 4px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); font-size: var(--font-size-ui); }
-/* Perspective / Orthographic slider, over the canvas. Both halves are the same width, so the thumb
-   slides exactly one half. */
-.view3d-switches { position: absolute; z-index: 3; top: 12px; left: 12px; display: flex; gap: 8px; pointer-events: none; transition: left 0.15s ease; }
-.view3d-switches.shifted { left: 251px; }
-.view3d-switches > * { pointer-events: auto; }
-.projection-toggle { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 16px; background: rgba(40, 40, 40, 0.82); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); backdrop-filter: blur(4px); font-size: var(--font-size-ui); user-select: none; }
-.projection-toggle button { position: relative; z-index: 1; border: 0; background: none; color: var(--text-dim); font: inherit; padding: 5px 14px; border-radius: 13px; cursor: pointer; transition: color 0.18s ease; }
-.projection-toggle button:hover { color: var(--text); }
-.projection-toggle button[aria-checked="true"] { color: #fff; }
-.projection-toggle button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.projection-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 13px; background: var(--accent); transition: transform 0.2s cubic-bezier(0.3, 0.7, 0.4, 1); }
-.projection-toggle[data-value="orthographic"] .projection-thumb { transform: translateX(100%); }
-.solder-toggle { border: 3px solid transparent; padding: 5px 14px; border-radius: 16px; background: rgba(40, 40, 40, 0.82); background-clip: border-box; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); backdrop-filter: blur(4px); color: var(--text-dim); font: inherit; font-size: var(--font-size-ui); cursor: pointer; transition: color 0.18s ease, background-color 0.18s ease; }
-.solder-toggle:hover { color: var(--text); }
-.solder-toggle[aria-pressed="true"] { background-color: var(--accent); color: #fff; }
-.solder-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .copper-bar { position: absolute; z-index: 3; top: 54px; left: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; pointer-events: none; transition: left 0.15s ease; }
 .copper-bar.shifted { left: 251px; }
 .copper-bar > * { pointer-events: auto; }
@@ -296,10 +280,6 @@ button { font: inherit; color: inherit; }
 .shot-menu .pick-menu-row { width: 100%; border: 0; background: none; color: inherit; font: inherit; line-height: var(--row-height); }
 .shot-menu .pick-menu-row:is(:hover, :focus-visible) { background: var(--bg-raised); outline: 0; }
 .shot-menu .pick-menu-kind { width: 24px; color: var(--text); font-size: inherit; }
-.copper-toggle { grid-template-columns: repeat(3, 1fr); }
-.copper-toggle .projection-thumb { width: calc((100% - 6px) / 3); }
-.copper-toggle[data-value="path"] .projection-thumb { transform: translateX(100%); }
-.copper-toggle[data-value="single"] .projection-thumb { transform: translateX(200%); }
 /* The view cube: see-through, turned with the board; a face click turns the view to it, a drag turns
    the board; arrows (on hover) turn about one view axis. The faces are depth-sorted in 3D (preserve-3d). */
 .view-cube { position: absolute; z-index: 3; top: 8px; right: 8px; width: calc(var(--cube) * 2.4); height: calc(var(--cube) * 2.4); user-select: none; touch-action: none; }

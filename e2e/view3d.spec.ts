@@ -126,36 +126,54 @@ test("a net picked in the tree is framed from the top with its copper in colour"
 	await shot(page, "3d-net")
 })
 
-test("turning pivots on the middle of the screen, on the board, wherever the view was zoomed to", async ({ page }) => {
+test("a drag turns the board about the point it was grabbed at; beside the board, about the board's centre", async ({ page }) => {
 	await openCubli3d(page)
-	const canvas = await page.locator(".view3d-canvas").boundingBox()
-	// Zoom in towards the board's top-left area, so the middle of the screen is far from the board centre.
-	await page.mouse.move(canvas!.x + canvas!.width * 0.25, canvas!.y + canvas!.height * 0.3)
+	const canvas = (await page.locator(".view3d-canvas").boundingBox())!
+	// What a drag started at a client point will turn about, and where a world point shows.
+	const grabbed = (x: number, y: number): Promise<number[]> => page.evaluate(([x, y]) => (document.querySelector(".view3d-canvas") as any).__view3d.grabbed(x, y).toArray(), [x, y] as const)
+	const clientOf = (p: number[]) =>
+		page.evaluate(p => {
+			const el = document.querySelector(".view3d-canvas") as any
+			const e = el.__view3d
+			e.render()
+			const v = e.rotationPivot().clone().fromArray(p).project(e.camera)
+			const r = el.getBoundingClientRect()
+			return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height }
+		}, p)
+	const facing = (): Promise<number[]> => page.evaluate(() => (document.querySelector(".view3d-canvas") as any).__view3d.getView().quaternion.toArray())
+	const drag = async (x: number, y: number) => {
+		const before = await facing()
+		await page.mouse.move(x, y)
+		await page.mouse.down()
+		await page.mouse.move(x + 120, y - 60, { steps: 10 })
+		await page.mouse.up()
+		await page.waitForTimeout(200)
+		// It did turn.
+		const after = await facing()
+		expect(Math.abs(before.reduce((n, v, i) => n + v * after[i]!, 0))).toBeLessThan(0.999)
+	}
+	const near = (a: { x: number; y: number }, b: { x: number; y: number }) => expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(1)
+
+	// Beside the board (the whole of it in view, the canvas's bottom left corner empty).
+	const beside = { x: canvas.x + 20, y: canvas.y + canvas.height - 20 }
+	const centre = await grabbed(beside.x, beside.y)
+	expect(Math.hypot(centre[0]!, centre[1]!)).toBeLessThan(0.01)
+	const was = await clientOf(centre)
+	await drag(beside.x, beside.y)
+	near(await clientOf(centre), was)
+
+	// On the board, zoomed in and away from both its centre and the middle of the screen.
+	const at = { x: canvas.x + canvas.width * 0.35, y: canvas.y + canvas.height * 0.4 }
+	await page.mouse.move(at.x, at.y)
 	for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -300)
 	await page.waitForTimeout(200)
-	const pivot = await page.evaluate(() => {
-		const e = (document.querySelector(".view3d-canvas") as any).__view3d
-		const p = e.rotationPivot()
-		return { x: p.x, y: p.y, z: p.z }
-	})
-	expect(Math.hypot(pivot.x, pivot.y)).toBeGreaterThan(5) // well away from the board centre (mm)
+	const point = await grabbed(at.x, at.y)
+	expect(Math.hypot(point[0]!, point[1]!)).toBeGreaterThan(5) // mm
+	near(await clientOf(point), at)
 	await shot(page, "3d-pivot-before")
-	const cx = canvas!.x + canvas!.width / 2, cy = canvas!.y + canvas!.height / 2
-	await page.mouse.move(cx, cy)
-	await page.mouse.down()
-	await page.mouse.move(cx + 120, cy - 60, { steps: 10 })
-	await page.mouse.up()
-	await page.waitForTimeout(200)
+	await drag(at.x, at.y)
 	await shot(page, "3d-pivot-after")
-	// The pivot is still in the middle of the screen (normalised device coords ~0, 0).
-	const ndc = await page.evaluate(p => {
-		const e = (document.querySelector(".view3d-canvas") as any).__view3d
-		e.render()
-		const v = e.rotationPivot().clone().set(p.x, p.y, p.z).project(e.camera)
-		return { x: v.x, y: v.y }
-	}, pivot)
-	expect(Math.abs(ndc.x)).toBeLessThan(0.01)
-	expect(Math.abs(ndc.y)).toBeLessThan(0.01)
+	near(await clientOf(point), at)
 })
 
 test("Orthographic keeps parallel edges parallel, and zoom and picking still follow the cursor", async ({ page }) => {

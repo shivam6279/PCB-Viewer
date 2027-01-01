@@ -10,12 +10,6 @@ export type CopperView = "normal" | "path" | "single" | "highlight"
 // and the colour taken from everything else.
 export const COPPER_LEVELS = { covered: 0.5, mute: 1 }
 
-export const COPPER_VIEWS: { id: CopperView; label: string }[] = [
-	{ id: "normal", label: "Normal" },
-	{ id: "path", label: "Path view" },
-	{ id: "single", label: "Single layer" },
-]
-
 export const copperView = (mode: LayerMode, path: boolean): CopperView => (mode === "only" ? "single" : mode === "highlight" ? "highlight" : path ? "path" : "normal")
 
 export const nextCopperView = (v: CopperView): CopperView => (v === "normal" ? "path" : v === "single" ? "normal" : "single")

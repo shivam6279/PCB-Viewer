@@ -11,7 +11,7 @@ export function boardKey(source: object, path: string): string {
 
 // Reads the board file; also says where it is, so a KiCad board's model files can be found and read.
 export type ReadBoard = (() => Promise<Uint8Array>) & {
-	files?: { boardPath: string; list(): Promise<string[]>; read(path: string): Promise<Uint8Array>; resolved?: Record<string, string> }
+	files?: { boardPath: string; list(): Promise<string[]>; read(path: string): Promise<Uint8Array> }
 }
 
 export function boardReader(source: { list(): Promise<string[]>; read(path: string): Promise<Uint8Array> }, path: string): ReadBoard {

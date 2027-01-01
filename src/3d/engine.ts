@@ -45,7 +45,7 @@ const BOX_EDGES: [number, number][] = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [
 
 const TAN = Math.tan((FOV * Math.PI) / 360) // half the view height per mm of distance
 // Radians per CSS px of drag.
-export const ROTATE_PER_PX = (0.4 * Math.PI) / 180
+const ROTATE_PER_PX = (0.4 * Math.PI) / 180
 const FIT_FILL = 0.83 // the fitted board's share of the view height
 const CLICK_SLOP = 4
 const FLIP_MS = 350 // F: the board turning over
@@ -94,7 +94,7 @@ export interface CameraState {
 
 // Orthographic: the camera's place along its own axis does not show, so the distance is free to be
 // the zoom alone: the view height is 2 · distance · tan(FOV / 2). Only the wheel changes it; panning
-// moves the offset and turning the orientation (plus the offset that keeps the pivot in the middle).
+// moves the offset and turning the orientation (plus the offset that keeps the pivot in its place).
 export type Projection = "perspective" | "orthographic"
 
 export type Pick ={ kind: "component"; index: number } | { kind: "object"; id: number } | null
@@ -103,10 +103,6 @@ export interface EngineEvents {
 	pick(hit: Pick, clientX: number, clientY: number): void
 	changed?(): void // the camera moved
 	layerWheel?(e: WheelEvent): void // Ctrl+Shift+wheel: steps the current layer (no zoom)
-	// A selected part dragged with the left button and let go, or turned (Space): by this much, board mils (y up)
-	// and degrees counter-clockwise about its origin. It stays drawn there until the board is built anew, or
-	// putBack() (the host would not have it).
-	partMoved?(component: number, dx: number, dy: number, turn: number): void
 }
 
 const BODY_FADE_MS = 250 // the parts' bodies fading out of view or back in
@@ -134,8 +130,6 @@ interface Glow {
 	materials: { copper: THREE.MeshPhongMaterial; farCopper: THREE.MeshPhongMaterial; line: THREE.LineBasicMaterial; farLine: THREE.LineBasicMaterial }
 	level: number
 }
-
-const EDGE_ON = 0.2 // |z| of the view direction below this: the board is seen from its edge
 
 export class BoardEngine {
 	readonly renderer: THREE.WebGLRenderer
@@ -175,8 +169,6 @@ export class BoardEngine {
 	private glowTarget: string | null = null
 	private glowFrame = 0
 	rotateSpeed = ROTATE_PER_PX
-	rightTurns = false // a right drag turns instead of panning (with Shift the other way round)
-	zoomSpeed = 1 // of the wheel; negative: reversed
 	leftPans = false // a left drag pans instead of turning (a flat view that stays flat; the right button pans as ever)
 	private tints = new Map<number, { color: Rgb; opacity: number }>() // parts drawn in one flat colour (component index)
 	private boxed = new Set<number>() // parts drawn as a light box round their bodies, the bodies invisible but picked
@@ -190,11 +182,6 @@ export class BoardEngine {
 	private view: CameraState
 	private autoFit = true // still on the opening view: re-fitted when the canvas gets its real size
 	private selected: Set<number> | null = null
-	movesParts = false // a selected part can be dragged and turned (events.partMoved)
-	// The part being moved: where the drag started on its face, how far and how much turned, each mesh's own matrix.
-	private partDrag: { component: number; start: THREE.Vector3; dx: number; dy: number; turn: number; meshes: { mesh: THREE.Object3D; matrix: THREE.Matrix4; auto: boolean }[] } | null = null
-	private hidHighlight = false // the selection's outline, hidden while its part is drawn elsewhere
-	private moved: { component: number; meshes: { mesh: THREE.Object3D; matrix: THREE.Matrix4; auto: boolean }[] } | null = null // drawn moved, waiting for the host
 	private notFitted = new Set<number>() // components the shown variant leaves off: no body
 	private hiddenParts = new Set<number>() // components hidden by hand: no body
 	// The STEP export's preview (setExportPreview): its board solids in place of the board's layers, and
@@ -883,38 +870,6 @@ export class BoardEngine {
 		return { offset: this.view.offset.clone(), quaternion: this.view.quaternion.clone(), distance: this.view.distance }
 	}
 
-	// What a flat drawing of the board would show in this place: the board point in the middle of the screen
-	// (mils) and how large the board is there (CSS px per mm). A host's own 2D view carries on from it.
-	getPlace(): { x: number; y: number; pxPerMm: number } {
-		const back = new THREE.Vector3(0, 0, 1).applyQuaternion(this.view.quaternion)
-		const p = this.rotationPivot()
-		const up = (this.placeZ(back) - p.z) / (Math.abs(back.z) < EDGE_ON ? 1 : back.z) // from the mid-plane to that face, along the view
-		p.addScaledVector(back, up)
-		const depth = this.projection === "orthographic" ? Math.abs(this.view.distance) : Math.max(this.pivotDepth() - up, 0.01)
-		return { x: p.x / MM + this.frame.cx, y: p.y / MM + this.frame.cy, pxPerMm: (this.canvas.clientHeight || 1) / (2 * TAN * depth) }
-	}
-
-	// The height a place is measured at: the face looked at; seen (nearly) edge-on, the mid-plane.
-	private placeZ(back: THREE.Vector3) {
-		return Math.abs(back.z) < EDGE_ON ? this.centre.z : back.z > 0 ? 0 : -this.frame.thickness
-	}
-
-	// That board point in the middle, that large, seen as the view is turned now or (side) straight at a side.
-	setPlace(place: { x: number; y: number; pxPerMm: number }, side: "top" | "bottom" | null) {
-		const quaternion = side ? sideQuaternion(side) : this.view.quaternion.clone()
-		const back = new THREE.Vector3(0, 0, 1).applyQuaternion(quaternion)
-		const point = new THREE.Vector3((place.x - this.frame.cx) * MM, (place.y - this.frame.cy) * MM, this.placeZ(back))
-		const depth = (this.canvas.clientHeight || 1) / (2 * TAN * Math.max(place.pxPerMm, 1e-6))
-		const distance = this.projection === "orthographic" ? depth : depth + point.clone().sub(this.centre).dot(back)
-		this.setView({ quaternion, distance, offset: this.offsetOf(point, quaternion) })
-	}
-
-	// Straight at the side being looked at, turned by `turn` degrees in its plane, the point in the middle kept.
-	showFlat(turn: number) {
-		const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (turn * Math.PI) / 180)
-		this.turnTo(q.multiply(sideQuaternion(this.facing())))
-	}
-
 	// The camera drawing the view (test hook too).
 	get camera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
 		return this.projection === "perspective" ? this.perspective : this.orthographic
@@ -964,8 +919,8 @@ export class BoardEngine {
 		return ray.intersectPlane(mid, new THREE.Vector3()) ?? this.rotationPivot()
 	}
 
-	// The view cube: turn to look straight at a face, the shortest way, about the same pivot as a mouse
-	// turn (the middle of the screen, on the board), so the point in the middle stays there.
+	// The view cube: turn to look straight at a face, the shortest way, about the
+	// middle of the screen, on the board, so the point in the middle stays there.
 	showFace(face: CubeFace) {
 		this.turnTo(faceQuaternion(face))
 	}
@@ -1015,8 +970,8 @@ export class BoardEngine {
 		)
 	}
 
-	// Turns about one of the view's own axes (x right, y up, z towards the viewer) through the mouse-turn
-	// pivot: the view cube's arrows. turnAbout is immediate (an arrow dragged; pass the pivot taken when the
+	// Turns about one of the view's own axes (x right, y up, z towards the viewer) through the middle
+	// of the screen: the view cube's arrows. turnAbout is immediate (an arrow dragged; pass the pivot taken when the
 	// drag started), stepTurn eases a whole step (an arrow clicked).
 	turnAbout(axis: ViewAxis, angle: number, pivot = this.rotationPivot()) {
 		this.stopTurn()
@@ -1033,7 +988,7 @@ export class BoardEngine {
 	}
 
 	// One run about one axis, from the view as it is: turning about a view axis leaves that axis where it
-	// is, so the whole run turns about one fixed line through the mouse-turn pivot.
+	// is, so the whole run turns about one fixed line through the middle of the screen.
 	private runQuarters() {
 		const q = this.quarters
 		if (!q.begin()) return
@@ -1236,123 +1191,6 @@ export class BoardEngine {
 		}
 	}
 
-	// --- moving parts ------------------------------------------------------------------------
-
-	// The face a part sits on, under a screen point (world).
-	private onFace(component: number, clientX: number, clientY: number) {
-		const z = this.scene.components[component]?.side === "bottom" ? -this.frame.thickness : 0
-		return this.rayAt(clientX, clientY).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), new THREE.Vector3())
-	}
-
-	private partMeshes(component: number) {
-		const out: { mesh: THREE.Object3D; matrix: THREE.Matrix4; auto: boolean }[] = []
-		for (const g of [this.parts, this.solder, this.boxes])
-			for (const mesh of g.children)
-				if (mesh.userData.component === component) {
-					mesh.updateMatrix()
-					out.push({ mesh, matrix: mesh.matrix.clone(), auto: mesh.matrixAutoUpdate })
-				}
-		return out
-	}
-
-	// A press on a selected part (one alone) starts moving it.
-	private startPartDrag(clientX: number, clientY: number) {
-		if (!this.selected || this.selected.size !== 1) return false
-		const hit = this.pick(clientX, clientY)
-		if (hit?.kind !== "component" || !this.selected.has(hit.index)) return false
-		const start = this.onFace(hit.index, clientX, clientY)
-		if (!start) return false
-		this.putBack()
-		this.partDrag = { component: hit.index, start, dx: 0, dy: 0, turn: 0, meshes: this.partMeshes(hit.index) }
-		return true
-	}
-
-	private dragPart(clientX: number, clientY: number) {
-		const p = this.partDrag!
-		const now = this.onFace(p.component, clientX, clientY)
-		if (!now) return
-		p.dx = (now.x - p.start.x) / MM
-		p.dy = (now.y - p.start.y) / MM
-		this.showPart(p.component, p.meshes, p.dx, p.dy, p.turn)
-	}
-
-	// Draws a part's meshes moved by dx, dy (mils) and turned about its origin (degrees).
-	private showPart(component: number, meshes: { mesh: THREE.Object3D; matrix: THREE.Matrix4 }[], dx: number, dy: number, turn: number) {
-		const c = this.scene.components[component]
-		if (!c) return
-		const ox = (c.x - this.frame.cx) * MM, oy = (c.y - this.frame.cy) * MM
-		const m = new THREE.Matrix4().makeTranslation(ox + dx * MM, oy + dy * MM, 0)
-			.multiply(new THREE.Matrix4().makeRotationZ((turn * Math.PI) / 180))
-			.multiply(new THREE.Matrix4().makeTranslation(-ox, -oy, 0))
-		for (const { mesh, matrix } of meshes) {
-			mesh.matrixAutoUpdate = false
-			mesh.matrix.multiplyMatrices(m, matrix)
-			mesh.matrixWorldNeedsUpdate = true
-		}
-		if (this.highlight?.visible) {
-			this.highlight.visible = false // (the outline of where it was)
-			this.hidHighlight = true
-		}
-		this.requestRender()
-	}
-
-	private endPartDrag(report: boolean) {
-		const p = this.partDrag
-		if (!p) return
-		this.partDrag = null
-		this.moved = { component: p.component, meshes: p.meshes }
-		if (report && (Math.abs(p.dx) > 0.01 || Math.abs(p.dy) > 0.01 || p.turn !== 0)) this.events.partMoved?.(p.component, p.dx, p.dy, p.turn)
-		else this.putBack()
-	}
-
-	// Space: the part being dragged turns 90° (it is reported when it is let go); none: the selected one turns now.
-	turnPart(): boolean {
-		if (!this.movesParts) return false
-		if (this.partDrag) {
-			const p = this.partDrag
-			p.turn = (p.turn + 90) % 360
-			this.showPart(p.component, p.meshes, p.dx, p.dy, p.turn)
-			return true
-		}
-		if (!this.selected || this.selected.size !== 1) return false
-		const component = [...this.selected][0]!
-		this.putBack()
-		const meshes = this.partMeshes(component)
-		this.showPart(component, meshes, 0, 0, 90)
-		this.moved = { component, meshes }
-		this.events.partMoved?.(component, 0, 0, 90)
-		return true
-	}
-
-	// Escape while dragging: back where it was, nothing reported.
-	cancelPartDrag(): boolean {
-		const p = this.partDrag
-		if (!p) return false
-		this.partDrag = null
-		this.moved = { component: p.component, meshes: p.meshes }
-		this.putBack()
-		return true
-	}
-
-	// A moved part drawn where it was (the host refused the move).
-	putBack() {
-		const m = this.moved ?? this.partDrag
-		this.moved = null
-		if (!m) return
-		for (const { mesh, matrix, auto } of m.meshes) {
-			mesh.matrix.copy(matrix)
-			mesh.matrixAutoUpdate = auto
-			mesh.matrixWorldNeedsUpdate = true
-		}
-		if (this.hidHighlight && this.highlight) this.highlight.visible = true
-		this.hidHighlight = false
-		this.requestRender()
-	}
-
-	get draggingPart() {
-		return this.partDrag !== null
-	}
-
 	// --- mouse ---------------------------------------------------------------------------------
 
 	private bindMouse() {
@@ -1361,11 +1199,7 @@ export class BoardEngine {
 		const down = (e: PointerEvent) => {
 			this.stopTurn()
 			el.setPointerCapture(e.pointerId)
-			if (e.button === 0 && this.movesParts && !e.shiftKey && !e.ctrlKey && !e.altKey && this.startPartDrag(e.clientX, e.clientY)) {
-				drag = { button: e.button, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: false, turns: false, pivot: new THREE.Vector3() }
-				return
-			}
-			drag = { button: e.button, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: false, turns: (e.button === 0 && !this.leftPans) || (e.button === 2 && e.shiftKey !== this.rightTurns), pivot: this.rotationPivot() }
+			drag = { button: e.button, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, moved: false, turns: (e.button === 0 && !this.leftPans) || (e.button === 2 && e.shiftKey), pivot: this.grabbed(e.clientX, e.clientY) }
 		}
 		const move = (e: PointerEvent) => {
 			this.pointer = { x: e.clientX, y: e.clientY }
@@ -1375,8 +1209,7 @@ export class BoardEngine {
 			drag.y = e.clientY
 			if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < CLICK_SLOP) return
 			drag.moved = true
-			if (this.partDrag) this.dragPart(e.clientX, e.clientY)
-			else if (drag.turns) this.rotate(dx, dy, drag.pivot)
+			if (drag.turns) this.rotate(dx, dy, drag.pivot)
 			else this.pan(dx, dy)
 		}
 		const up = (e: PointerEvent) => {
@@ -1384,11 +1217,6 @@ export class BoardEngine {
 			const click = !drag.moved && drag.button === 0
 			drag = null
 			el.releasePointerCapture(e.pointerId)
-			if (this.partDrag) {
-				const p = this.partDrag
-				if (!click || p.turn !== 0) return this.endPartDrag(true)
-				this.endPartDrag(false) // a click on a selected part: a pick as ever
-			}
 			if (click) this.events.pick(this.pick(e.clientX, e.clientY), e.clientX, e.clientY)
 		}
 		const wheel = (e: WheelEvent) => {
@@ -1396,7 +1224,7 @@ export class BoardEngine {
 			if (e.ctrlKey && e.shiftKey) return this.events.layerWheel?.(e)
 			this.stopTurn()
 			const px = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY
-			this.zoomAt(e.clientX, e.clientY, Math.exp(px * 0.002 * this.zoomSpeed))
+			this.zoomAt(e.clientX, e.clientY, Math.exp(px * 0.002))
 		}
 		const menu = (e: Event) => e.preventDefault()
 		const leave = () => (this.pointer = null)
@@ -1416,14 +1244,20 @@ export class BoardEngine {
 		})
 	}
 
-	// Where a turn pivots: the middle of the screen, on the board's mid-plane (see orbit.ts). Taken once
-	// when a drag starts, so the pivot doesn't drift while turning.
+	// Where a turn not made by dragging the board (the view cube's) pivots: the middle of the screen, on the
+	// board's mid-plane (see orbit.ts).
 	rotationPivot(): THREE.Vector3 {
 		return pivotOf(this.view, this.orbitBoard(), this.projection === "orthographic")
 	}
 
-	// Trackball: the board turns about the view's own axes through the pivot, which stays in the middle
-	// of the screen, wherever the view has been panned or zoomed to.
+	// What a drag turns the board about: the very point it was grabbed at, which stays under the cursor's first
+	// place; beside the board, the board's centre. Taken once when the drag starts, so it doesn't drift.
+	private grabbed(clientX: number, clientY: number): THREE.Vector3 {
+		return this.rayAt(clientX, clientY).intersectObjects(this.pickable(), false)[0]?.point.clone() ?? this.centre
+	}
+
+	// Trackball: the board turns about the view's own axes through the pivot, which stays where it is on the
+	// screen, wherever the view has been panned or zoomed to.
 	rotate(dx: number, dy: number, pivot = this.rotationPivot()) {
 		this.stopTurn()
 		const q = this.view.quaternion
@@ -1551,15 +1385,15 @@ export class BoardEngine {
 	}
 
 	// The net of the copper under a screen point (pad, track, polygon), looking past the parts and the solder mask.
-	// covers: which kinds count; topmost copper of another kind gives none.
-	netAt(clientX: number, clientY: number, covers?: (kind: string) => boolean): string | null {
+	// any: of the topmost copper with a net, whatever its kind (Shift-hover).
+	netAt(clientX: number, clientY: number, any = false): string | null {
 		const at = this.boardAt(clientX, clientY, false)
 		if (!at) return null
 		const opts = { ...this.hitOptions(at), isPartShown: () => false }
-		if (!covers) return netAt(this.index, at.x, at.y, opts)
+		if (!any) return netAt(this.index, at.x, at.y, opts)
 		for (const h of hitsAt(this.index, at.x, at.y, opts)) {
 			const o = h.kind === "object" ? this.scene.objects[h.id]! : null
-			if (o?.net) return covers(o.kind) ? o.net : null
+			if (o?.net) return o.net
 		}
 		return null
 	}

@@ -4,6 +4,7 @@
 // F.Mask -> TOPSOLDER, F.Paste -> TOPPASTE); the rest keep KiCad's own names as their keys.
 import type { PcbComponent, PcbData } from "../parse/extract-pcb"
 import type { PcbLayer, LayerGroup } from "../pcb/layers"
+import { bezierSteps } from "../pcb/curves"
 import { fitPartBox, primsBox, rectPoly, type ContourSeg, type PcbObject, type PcbScene, type PcbSceneComponent, type Prim } from "../pcb/scene"
 import type { StackupLayer } from "../pcb/stackup"
 import { arcPoints, arcThrough, circleRing, layoutStrokeText, MILS_PER_MM, type TextLayout } from "./geometry"
@@ -164,6 +165,7 @@ interface GraphicShape {
 	at: [number, number]
 	width?: number
 	length?: number
+	curve?: boolean // one curve, its prims end to end
 }
 
 // gr_* / fp_* drawing items (line, arc, circle, rect, poly, curve) as shapes in frame.
@@ -219,14 +221,15 @@ function graphic(n: SNode, f: Frame | null): GraphicShape | null {
 		if (p.length < 4) return null
 		const prims: Prim[] = []
 		let [px, py] = p[0]!
-		for (let k = 1; k <= 16; k++) {
-			const t = k / 16, u = 1 - t
+		const steps = bezierSteps(p)
+		for (let k = 1; k <= steps; k++) {
+			const t = k / steps, u = 1 - t
 			const x = u * u * u * p[0]![0] + 3 * u * u * t * p[1]![0] + 3 * u * t * t * p[2]![0] + t * t * t * p[3]![0]
 			const y = u * u * u * p[0]![1] + 3 * u * u * t * p[1]![1] + 3 * u * t * t * p[2]![1] + t * t * t * p[3]![1]
 			prims.push({ t: "seg", x1: px, y1: py, x2: x, y2: y, w })
 			;[px, py] = [x, y]
 		}
-		return { kind: "track", prims, at: p[0]!, width: w }
+		return { kind: "track", prims, at: p[0]!, width: w, curve: true }
 	}
 	return null
 }
@@ -292,8 +295,6 @@ function netOf(ctx: Ctx, n: SNode): string | null {
 	return name ? labelName(name) : null
 }
 
-const uuidOf = (n: SNode) => field(n, "uuid") ?? field(n, "tstamp")
-
 export function kicadScene(root: SNode): PcbScene {
 	const layers = boardLayers(root)
 	const netNames = new Map<string, string>()
@@ -329,14 +330,14 @@ export function kicadScene(root: SNode): PcbScene {
 			const g = graphic(n, null)
 			if (!g) continue
 			if (layer === "Edge.Cuts") edges.push(g)
-			add({ ...g, layer: layerKey(layer), net: netOf(ctx, n), component: null, uuid: uuidOf(n) })
+			add({ ...g, layer: layerKey(layer), net: netOf(ctx, n), component: null })
 		} else if (n.name === "gr_text" || n.name === "gr_text_box") {
 			if (isHidden(n)) continue
 			const layer = field(n, "layer") ?? ""
 			const text = atom(n) ?? ""
 			const at = child(n, "at") ?? child(n, "start")
 			const [x, y] = xf(null, num(at, 0), num(at, 1))
-			add({ kind: "text", layer: layerKey(layer), net: null, component: null, prims: layoutStrokeText(text, x, y, textLayout(n, num(at, 2))), at: [x, y], uuid: uuidOf(n) })
+			add({ kind: "text", layer: layerKey(layer), net: null, component: null, prims: layoutStrokeText(text, x, y, textLayout(n, num(at, 2))), at: [x, y] })
 		}
 	}
 
@@ -345,15 +346,15 @@ export function kicadScene(root: SNode): PcbScene {
 		const [x1, y1] = xf(null, ...xy(child(n, "start")))
 		const [x2, y2] = xf(null, ...xy(child(n, "end")))
 		const w = num(child(n, "width")) * K
-		add({ kind: "track", layer: layerKey(field(n, "layer") ?? ""), net: netOf(ctx, n), component: null, prims: [{ t: "seg", x1, y1, x2, y2, w }], at: [x1, y1], width: w, length: Math.hypot(x2 - x1, y2 - y1), uuid: uuidOf(n) })
+		add({ kind: "track", layer: layerKey(field(n, "layer") ?? ""), net: netOf(ctx, n), component: null, prims: [{ t: "seg", x1, y1, x2, y2, w }], at: [x1, y1], width: w, length: Math.hypot(x2 - x1, y2 - y1) })
 	}
 	for (const n of children(root, "arc")) {
 		const s = xf(null, ...xy(child(n, "start"))), m = xf(null, ...xy(child(n, "mid"))), e = xf(null, ...xy(child(n, "end")))
 		const w = num(child(n, "width")) * K
 		const arc = arcThrough(...s, ...m, ...e)
 		const layer = layerKey(field(n, "layer") ?? "")
-		if (!arc) add({ kind: "track", layer, net: netOf(ctx, n), component: null, prims: [{ t: "seg", x1: s[0], y1: s[1], x2: e[0], y2: e[1], w }], at: s, width: w, length: Math.hypot(e[0] - s[0], e[1] - s[1]), uuid: uuidOf(n) })
-		else add({ kind: "arc", layer, net: netOf(ctx, n), component: null, prims: [{ t: "arc", x: arc.cx, y: arc.cy, r: arc.r, a0: arc.a0, a1: arc.a1, w }], at: [arc.cx, arc.cy], width: w, length: (arc.r * (arc.a1 - arc.a0) * Math.PI) / 180, uuid: uuidOf(n) })
+		if (!arc) add({ kind: "track", layer, net: netOf(ctx, n), component: null, prims: [{ t: "seg", x1: s[0], y1: s[1], x2: e[0], y2: e[1], w }], at: s, width: w, length: Math.hypot(e[0] - s[0], e[1] - s[1]) })
+		else add({ kind: "arc", layer, net: netOf(ctx, n), component: null, prims: [{ t: "arc", x: arc.cx, y: arc.cy, r: arc.r, a0: arc.a0, a1: arc.a1, w }], at: [arc.cx, arc.cy], width: w, length: (arc.r * (arc.a1 - arc.a0) * Math.PI) / 180 })
 	}
 	const tented = viaTenting(setup)
 	for (const n of children(root, "via")) {
@@ -368,7 +369,7 @@ export function kicadScene(root: SNode): PcbScene {
 			return o === "yes" || (o !== "no" && tented[side])
 		}
 		add({
-			kind: "via", layer: "MULTILAYER", span, net: netOf(ctx, n), component: null, uuid: uuidOf(n),
+			kind: "via", layer: "MULTILAYER", span, net: netOf(ctx, n), component: null,
 			prims: [{ t: "circle", x, y, r: dia / 2 }], holes: [{ t: "circle", x, y, r: hole / 2 }], at: [x, y], width: dia,
 			pad: { name: "", plated: true, smd: false, holeSize: hole, shape: "Round", sizeX: dia, sizeY: dia, rotation: 0 },
 			mask: { top: tent("front") ? null : 0, bottom: tent("back") ? null : 0 },
@@ -392,7 +393,6 @@ export function kicadScene(root: SNode): PcbScene {
 		components.push({
 			designator: reference,
 			logicalDesignator: reference,
-			uuid: uuidOf(fp),
 			dnp: atoms(child(fp, "attr")).includes("dnp"),
 			// "/<sheet uuid>/<symbol uuid>": the compile's source path is the same, "\\"-joined.
 			sourceUniqueId: (field(fp, "path") ?? "").replaceAll("/", "\\"),
@@ -462,7 +462,7 @@ export function kicadScene(root: SNode): PcbScene {
 		for (const fpoly of children(n, "filled_polygon")) {
 			const ring = polyRing(child(fpoly, "pts"), null)
 			if (ring.length < 6) continue
-			add({ kind: "region", layer: layerKey(field(fpoly, "layer") ?? field(n, "layer") ?? ""), net, component, prims: [{ t: "poly", rings: [ring] }], at: [ring[0]!, ring[1]!], pour: true, uuid: uuidOf(n) })
+			add({ kind: "region", layer: layerKey(field(fpoly, "layer") ?? field(n, "layer") ?? ""), net, component, prims: [{ t: "poly", rings: [ring] }], at: [ring[0]!, ring[1]!], pour: true })
 		}
 	}
 
@@ -514,7 +514,6 @@ export function kicadScene(root: SNode): PcbScene {
 			span: through && copper.length ? [layerKey(copper[0]!), layerKey(copper[copper.length - 1]!)] : undefined,
 			net: netOf(ctx, n),
 			component,
-			uuid: uuidOf(n),
 			prims,
 			holes,
 			at: [x, y],
@@ -682,6 +681,7 @@ interface Edge {
 	a: [number, number]
 	b: [number, number]
 	arc?: { cx: number; cy: number; r: number; ccw: boolean } // from a to b
+	via?: [number, number][] // a curve's points between them
 }
 
 interface Loop {
@@ -694,19 +694,26 @@ function edgeLoops(shapes: GraphicShape[]): Loop[] {
 	const loops: Loop[] = []
 	const open: Edge[] = []
 	for (const s of shapes) {
+		// (A curve is joined as one edge: its pieces can be shorter than the gap two edges may leave.)
+		const pieces = s.curve ? s.prims.filter(p => p.t === "seg") : []
+		if (pieces.length) {
+			const last = pieces[pieces.length - 1]!
+			open.push({ a: [pieces[0]!.x1, pieces[0]!.y1], b: [last.x2, last.y2], via: pieces.slice(1).map(p => [p.x1, p.y1]) })
+			continue
+		}
 		for (const p of s.prims) {
 			if (p.t === "seg") open.push({ a: [p.x1, p.y1], b: [p.x2, p.y2] })
 			else if (p.t === "arc") {
 				const sweep = p.a1 - p.a0
 				if (sweep >= 359.999) {
-					const ring = circleRing(p.x, p.y, p.r, 72)
+					const ring = circleRing(p.x, p.y, p.r)
 					loops.push({ ring, path: [{ x: p.x + p.r, y: p.y, arc: { cx: p.x, cy: p.y, r: p.r, ccw: true } }, { x: p.x - p.r, y: p.y, arc: { cx: p.x, cy: p.y, r: p.r, ccw: true } }] })
 					continue
 				}
 				const at = (deg: number): [number, number] => [p.x + p.r * Math.cos((deg * Math.PI) / 180), p.y + p.r * Math.sin((deg * Math.PI) / 180)]
 				open.push({ a: at(p.a0), b: at(p.a1), arc: { cx: p.x, cy: p.y, r: p.r, ccw: true } })
 			} else if (p.t === "circle") {
-				loops.push({ ring: circleRing(p.x, p.y, p.r, 72), path: [{ x: p.x + p.r, y: p.y, arc: { cx: p.x, cy: p.y, r: p.r, ccw: true } }, { x: p.x - p.r, y: p.y, arc: { cx: p.x, cy: p.y, r: p.r, ccw: true } }] })
+				loops.push({ ring: circleRing(p.x, p.y, p.r), path: [{ x: p.x + p.r, y: p.y, arc: { cx: p.x, cy: p.y, r: p.r, ccw: true } }, { x: p.x - p.r, y: p.y, arc: { cx: p.x, cy: p.y, r: p.r, ccw: true } }] })
 			} else if (p.t === "poly") {
 				const ring = p.rings[0]!
 				const path: ContourSeg[] = []
@@ -737,7 +744,7 @@ function edgeLoops(shapes: GraphicShape[]): Loop[] {
 				}
 				if (near(e.b, end)) {
 					found = k
-					chain.push({ a: e.b, b: e.a, arc: e.arc ? { ...e.arc, ccw: !e.arc.ccw } : undefined })
+					chain.push({ a: e.b, b: e.a, arc: e.arc ? { ...e.arc, ccw: !e.arc.ccw } : undefined, via: e.via && [...e.via].reverse() })
 					break
 				}
 			}
@@ -751,6 +758,10 @@ function edgeLoops(shapes: GraphicShape[]): Loop[] {
 		for (const e of chain) {
 			ring.push(...e.a)
 			path.push({ x: e.a[0], y: e.a[1], arc: e.arc })
+			for (const [x, y] of e.via ?? []) {
+				ring.push(x, y)
+				path.push({ x, y })
+			}
 			if (e.arc) {
 				let sweep = ((Math.atan2(e.b[1] - e.arc.cy, e.b[0] - e.arc.cx) - Math.atan2(e.a[1] - e.arc.cy, e.a[0] - e.arc.cx)) * 180) / Math.PI
 				if (e.arc.ccw && sweep < 0) sweep += 360

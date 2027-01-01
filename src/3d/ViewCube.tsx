@@ -100,7 +100,7 @@ export function ViewCube({ engine }: { engine: BoardEngine }) {
 		return engine.onRender(update)
 	}, [engine])
 
-	// The cube dragged: the board turns about the mouse-turn pivot taken when the drag started.
+	// The cube dragged: the board turns about the middle of the screen, taken when the drag started.
 	const dragCube = (e: ReactPointerEvent) => {
 		const face = (e.target as Element).closest<HTMLElement>("[data-side='front']")?.dataset.face as CubeFace | undefined
 		const pivot = engine.rotationPivot()

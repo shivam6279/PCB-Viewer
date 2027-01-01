@@ -15,10 +15,11 @@ const load = () => (occt ??= occtFactory({ locateFile: () => wasmUrl }))
 // text (StepStyles: the importer misses some files' styles and resolves part-vs-solid colours
 // inconsistently), each mesh paired with the solid it is drawn from (pairSolids: by order, or by face
 // count where a sub-part is placed more than once). occt-import-js reports colours linearised; the
-// file's own values are sRGB.
+// file's own values are sRGB. Curves: a small one (a pin, a fillet) is cut by the angle, in radians, at least 32
+// sides to the circle; a larger one by how far its sides stray, a thousandth of the model's size.
 async function read(bytes: Uint8Array) {
 	const o = await load()
-	const r = o.ReadStepFile(bytes, { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", linearDeflection: 0.001, angularDeflection: 0.5 })
+	const r = o.ReadStepFile(bytes, { linearUnit: "millimeter", linearDeflectionType: "bounding_box_ratio", linearDeflection: 0.001, angularDeflection: 0.2 })
 	if (!r?.success) return null
 	const styles = stepStyles(new TextDecoder().decode(bytes))
 	const meshes = r.meshes as any[]

@@ -75,7 +75,7 @@ export function startBoard3d(key: string, readBoard: ReadBoard, side: Side = "pr
 	const files = readBoard.files
 	const bytes = readBoard()
 	const board = bytes.then(async bytes =>
-		files ? remote.open(bytes, { boardPath: files.boardPath, files: await files.list(), resolved: files.resolved }, proxy((path: string) => files.read(path))) : remote.open(bytes),
+		files ? remote.open(bytes, { boardPath: files.boardPath, files: await files.list() }, proxy((path: string) => files.read(path))) : remote.open(bytes),
 	)
 	const { silkClearance } = useView3dOptions.getState()
 	const geometry = board.then(() => remote.geometry(silkClearance))

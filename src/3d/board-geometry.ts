@@ -8,6 +8,7 @@
 // surface, the board extending to -thickness).
 import * as ClipperNs from "clipper-lib"
 import earcut from "earcut"
+import { arcSteps, CURVE_TOLERANCE } from "../pcb/curves"
 import { primsBox, type PcbObject, type PcbScene, type Prim } from "../pcb/scene"
 import type { Board3d, StackLayer } from "./board3d"
 import { ARTWORK_CELL, ARTWORK_DRILLS, ARTWORK_OUTLINE } from "../diff/artwork-keys"
@@ -63,7 +64,7 @@ function run(type: ClipperNs.ClipType, subject: Paths64, clip?: Paths64): Paths6
 }
 
 export function inflate(paths: Paths64, delta: number, miter: boolean): Paths64 {
-	const o = new ClipperLib.ClipperOffset(4, 0.25 * SCALE)
+	const o = new ClipperLib.ClipperOffset(4, tolerance * SCALE)
 	o.AddPaths(paths, miter ? ClipperLib.JoinType.jtMiter : ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon)
 	const out: Paths64 = []
 	o.Execute(out, delta)
@@ -73,10 +74,10 @@ export function inflate(paths: Paths64, delta: number, miter: boolean): Paths64 
 // --- prims -> clipper paths ------------------------------------------------------------------------
 
 // Curves are cut so no chord strays more than CURVE_TOLERANCE from the true arc (a 0.45 mm via ring:
-// ~48 sides; a big pad up to 128), so holes and rings read as circles even zoomed right in.
-const CURVE_TOLERANCE = 0.02 // mils
-// Inner copper is only ever seen through the board's translucent edge: coarser curves there.
-const INNER_TOLERANCE = 0.3
+// ~48 sides; see pcb/curves.ts), so holes and rings read as circles even zoomed right in.
+// Inner copper is mostly hidden in the board, and there is the most of it: a little coarser, still round when
+// its layer is shown alone.
+const INNER_TOLERANCE = 0.05
 let tolerance = CURVE_TOLERANCE
 function withTolerance<T>(t: number, run: () => T): T {
 	const before = tolerance
@@ -87,11 +88,7 @@ function withTolerance<T>(t: number, run: () => T): T {
 		tolerance = before
 	}
 }
-const segs = (r: number, sweep = Math.PI * 2) => {
-	const rr = Math.max(r, 0.5)
-	const step = 2 * Math.acos(Math.max(-1, 1 - tolerance / rr)) // angle per chord
-	return Math.max(8, Math.min(Math.ceil((128 * sweep) / (Math.PI * 2)), Math.ceil(sweep / step)))
-}
+const segs = (r: number, sweep = Math.PI * 2) => Math.max(8, arcSteps(r, sweep, tolerance))
 const pt = (x: number, y: number) => ({ X: Math.round(x * SCALE), Y: Math.round(y * SCALE) })
 
 // A circle as a polygon whose sides touch it from outside (circlePath's corners lie on it).
@@ -401,7 +398,7 @@ function signedArea(pts: [number, number][]) {
 interface Drill {
 	kind: string // the owner's Objects-panel kind (via, pad)
 	path: Path64
-	// For inner layers, whose hole edges hide behind the barrel: a coarse polygon drawn just outside
+	// For inner layers, whose hole edges hide behind the barrel: a coarser polygon drawn just outside
 	// the hole (never inside the barrel).
 	coarse: Path64
 	from: number // stack index of the first copper layer it passes
@@ -452,7 +449,7 @@ function drillsOf(ctx: Context): Drill[] {
 			}
 			let coarse = paths[0]
 			if (h.t === "circle") {
-				const n = 12, R = h.r / Math.cos(Math.PI / n)
+				const n = arcSteps(h.r, 2 * Math.PI, INNER_TOLERANCE), R = h.r / Math.cos(Math.PI / n)
 				coarse = Array.from({ length: n }, (_, i) => pt(h.x + R * Math.cos((i / n) * Math.PI * 2), h.y + R * Math.sin((i / n) * Math.PI * 2)))
 			}
 			out.push({ kind: kindOf(o), path: paths[0], coarse, from, to, plated: o.pad?.plated !== false, tentTop: o.kind === "via" && o.mask?.top === null, tentBottom: o.kind === "via" && o.mask?.bottom === null, circle: h.t === "circle" ? { x: h.x, y: h.y, r: h.r } : undefined })

@@ -2,16 +2,16 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import type { PcbData } from "../parse/extract-pcb"
 import type * as THREE from "three"
 import { EyeOff } from "lucide-react"
-import { useAppStore, type Projection3d } from "../app/store"
+import { useAppStore } from "../app/store"
 import { usePane, usePaneData, usePaneSelection, type ViewLink } from "../app/pane"
 import type { Parser } from "../parse/parser"
 import { componentSelection, netSelection, pcbNetName, partIndex, partKey, partLabel, pcbComponentIndex, pcbHighlight, selectionSide } from "../pcb/selection"
 import { LAYER_MODES, MODE_NAMES, type LayerMode } from "../pcb/layer-state"
 import type { PcbScene } from "../pcb/scene"
-import { ROTATE_PER_PX, BoardEngine, type CameraState, type CubeFace } from "./engine"
+import { BoardEngine, type CameraState, type CubeFace } from "./engine"
 import { NetTags } from "./net-tags"
-import { COPPER_LEVELS, COPPER_VIEWS, copperView, nextCopperView, type CopperView } from "./copper-view"
-import { hoverCovers, useView3dOptions } from "./options"
+import { COPPER_LEVELS, copperView, nextCopperView, type CopperView } from "./copper-view"
+import { useView3dOptions } from "./options"
 import { whenIdle } from "../app/idle"
 import { ObjectsPanel, type Objects3dState } from "./ObjectsPanel"
 import { ViewCube } from "./ViewCube"
@@ -48,7 +48,8 @@ const SNAP_PX = 10 // CSS px: how far the ruler reaches for something to snap to
 // The Realistic look: its code loads when it is first chosen.
 const loadRealistic = () => import("./realistic/realistic")
 
-const defaultObjects = (): Objects3dState => ({ side: null, hiddenKinds: new Set(useView3dOptions.getState().hiddenKinds) })
+const HIDDEN_AT_FIRST = ["solder"] // (built only when first shown)
+const defaultObjects = (): Objects3dState => ({ side: null, hiddenKinds: new Set(HIDDEN_AT_FIRST) })
 
 // Over the selected nets' table: on one net's row, or elsewhere on it (null).
 interface NetHover {
@@ -103,7 +104,6 @@ export function View3d({
 	readBoard,
 	variants,
 	name = "board",
-	preloaded,
 }: {
 	parser: Parser
 	active: boolean
@@ -111,7 +111,6 @@ export function View3d({
 	readBoard: ReadBoard
 	variants?: ProjectVariant[]
 	name?: string
-	preloaded?: Loaded3d // a host that loads boards itself: the one to show, at once (no loading screen between two)
 }) {
 	const pane = usePane()
 	const projectData = usePaneData()
@@ -128,13 +127,10 @@ export function View3d({
 	// What was loaded, and for which board: another board (a different project opened) shows the loading
 	// screen until its own load is in, never the last board's.
 	const [loadedFor, setLoadedFor] = useState<{ board: string; value: Loaded3d | null } | undefined>(undefined)
-	const loaded = preloaded ?? (loadedFor && loadedFor.board === board ? loadedFor.value : undefined)
+	const loaded = loadedFor && loadedFor.board === board ? loadedFor.value : undefined
 	const setLoaded = (value: Loaded3d | null) => setLoadedFor({ board, value })
 	const [ready, setReady] = useState<BoardEngine | null>(null)
 	const [objects, setObjects] = useState<Objects3dState>(defaultObjects)
-	const objectsRef = useRef(objects)
-	objectsRef.current = objects
-	const hadBoard = useRef(false)
 	const [progress, setProgress] = useState({ done: 0, total: 0 })
 	const scene = loaded?.scene ?? null
 	// The current layer and the layer mode (Shift+S), as in the PCB view.
@@ -149,7 +145,7 @@ export function View3d({
 	// nothing on the board is picked, lit up or measured (looking).
 	const stepDraft = useAppStore(s => s.stepDraft)
 	const draft = pane.side === "primary" && !embedded ? stepDraft : null
-	const chosen = useLook(s => s.look) === "realistic" && !embedded && !preloaded
+	const chosen = useLook(s => s.look) === "realistic" && !embedded
 	const blocked = pane.diff ? "Not with two boards side by side" : draft ? "Not while a STEP export is set up" : null
 	const realistic = chosen && blocked === null
 	const [picture, setPicture] = useState<"waiting" | "up" | "failed">("waiting") // of the realistic look
@@ -194,7 +190,7 @@ export function View3d({
 
 	// Everything is fetched (usually already, in the background) before anything is shown.
 	useEffect(() => {
-		if (!data || preloaded) return
+		if (!data) return
 		if (!data.pcb) return setLoaded(null)
 		const load = load3d(parser, data, board, readBoard, pane.side)
 		setProgress({ done: 0, total: 0 })
@@ -219,7 +215,7 @@ export function View3d({
 		if (active) return setBuildFor(loaded)
 		return whenIdle(() => setBuildFor(loaded))
 	}, [loaded, active, buildFor])
-	const build = loaded !== null && (buildFor === loaded || (preloaded !== undefined && active))
+	const build = loaded !== null && buildFor === loaded
 
 	// One engine per board, built with every part in place, its shaders compiled before it is shown.
 	useEffect(() => {
@@ -264,7 +260,6 @@ export function View3d({
 				setLayerView(v => ({ ...v, current: keys[(keys.indexOf(v.current) + dir + keys.length) % keys.length]! }))
 				setLayerNote(performance.now())
 			},
-			partMoved: (component, dx, dy, turn) => useEmbed3d.getState().onPartMoved?.(component, dx, dy, turn),
 		})
 		let layerWheel = 0
 		let shiftClick = false
@@ -274,9 +269,7 @@ export function View3d({
 		e.setProjection(useAppStore.getState().view3dProjection)
 		if (shared?.last) e.setView(shared.last.value)
 		else if (saved?.camera) e.setView(saved.camera)
-		// The host's next version of the same board: what is shown stays as it was.
-		const first = saved?.objects ?? (preloaded && hadBoard.current ? objectsRef.current : defaultObjects())
-		hadBoard.current = true
+		const first = saved?.objects ?? defaultObjects()
 		setObjects(first)
 		if (!saved) savedViews.set(scene, { camera: null, objects: first })
 		const observer = new ResizeObserver(() => e.resize())
@@ -298,9 +291,8 @@ export function View3d({
 			}
 			state.select(netSelection(net, state.projectData.status === "ready" ? state.projectData.data.compiled : null))
 		}
-		// Holding Shift over copper (a pad, track or polygon, under the solder mask too) lights up its net
-		// (View3dOptions has other ways). The net under it when Shift goes down stays dark until the cursor
-		// moves onto another one (or off copper and back), as in the PCB view.
+		// Holding Shift over copper (a pad, track or polygon, under the solder mask too) lights up its net.
+		// The net under it when Shift goes down stays dark until the cursor moves onto another one (or off copper and back), as in the PCB view.
 		const glowCache = new Map<string, GeoMesh[]>()
 		let pointer: { x: number; y: number } | null = null
 		let held: { quiet: string | null | undefined; armed: boolean } | null = null
@@ -323,10 +315,8 @@ export function View3d({
 		}
 		const hover = (shift: boolean) => {
 			if (embedded() || lookingRef.current) return glowTo(null)
-			const o = useView3dOptions.getState()
-			const on = o.hover === "always" || (o.hover === "shift" && shift)
-			let net = pointer && on ? e.netAt(pointer.x, pointer.y, kind => hoverCovers(o, kind)) : null
-			if (o.hover === "shift" && !o.hoverAtOnce && shift && held && !held.armed && pointer) {
+			let net = pointer && shift ? e.netAt(pointer.x, pointer.y, true) : null
+			if (shift && held && !held.armed && pointer) {
 				if (held.quiet === undefined) held.quiet = net
 				if (net === held.quiet) net = null
 				else held.armed = true
@@ -616,9 +606,7 @@ export function View3d({
 		const nets = !netHover ? [] : bordered ? [bordered] : labelled
 		netTags.current?.set(nets, { inPlace: copperShown === "normal", layer: layerView.mode === "all" ? null : layerView.current }, labelled.length === 1)
 	}, [ready, embedded, labelled, netHover, bordered, copperShown, layerView])
-	const several = useEmbed3d(s => s.several)
 	const selectedComponents = useMemo(() => {
-		if (several && !selection) return several.parts
 		if (!scene || !data || !selection) return null
 		if (selection.kind === "pcbComponent") return new Set([selection.index])
 		if (selection.kind === "component") {
@@ -627,7 +615,7 @@ export function View3d({
 		}
 		// A measurement leaves the parts as they are; a net greys them.
 		return selection.kind === "measure" ? null : new Set<number>()
-	}, [scene, data, selection, several])
+	}, [scene, data, selection])
 
 	// The ruler's canvas, redrawn with every frame of the board and whenever a measurement changes: each
 	// measurement made here, the one being made, where the next click would land.
@@ -676,10 +664,8 @@ export function View3d({
 	const embedDesaturate = useEmbed3d(s => s.desaturate)
 	const embedFadedOpacity = useEmbed3d(s => s.fadedOpacity)
 	const embedLeftPans = useEmbed3d(s => s.leftPans)
-	const embedMoves = useEmbed3d(s => s.onPartMoved !== null)
-	const options = useView3dOptions()
 	// The silkscreen's clearance changed in the preferences: the silkscreen alone is built again.
-	const { silkClearance } = options
+	const silkClearance = useView3dOptions(s => s.silkClearance)
 	useEffect(() => {
 		if (!ready || !loaded || loaded.silkClearance === silkClearance) return
 		let live = true
@@ -727,22 +713,8 @@ export function View3d({
 	}, [ready, embedBoxed, embedFaded, embedDesaturate, embedFadedOpacity, indexOf])
 	useEffect(() => {
 		if (!ready) return
-		ready.movesParts = embedMoves && !pane.diff
-		ready.leftPans = embedLeftPans || options.leftPans
-		ready.rightTurns = options.leftPans
-		ready.rotateSpeed = ROTATE_PER_PX * options.turnSpeed
-		ready.zoomSpeed = options.reverseZoom ? -options.zoomSpeed : options.zoomSpeed
-	}, [ready, embedLeftPans, embedMoves, options])
-	useEffect(() => {
-		if (ready && options.background) ready.setBackground(options.background)
-	}, [ready, options.background])
-	// Other types hidden by the settings: at once, here too.
-	const kindsSet = useRef(options.hiddenKinds)
-	useEffect(() => {
-		if (kindsSet.current === options.hiddenKinds) return
-		kindsSet.current = options.hiddenKinds
-		setObjects(o => ({ ...o, hiddenKinds: new Set(options.hiddenKinds) }))
-	}, [options.hiddenKinds])
+		ready.leftPans = embedLeftPans
+	}, [ready, embedLeftPans])
 
 	// The selection's copper, as real geometry from the worker: every layer, every hole. A net or one
 	// board object shows over everything (copper in the normal view: in place); a part's pads stay under its body.
@@ -754,7 +726,7 @@ export function View3d({
 	}, [ready, lit, copperShown])
 	useEffect(() => {
 		if (!ready) return
-		const ids = new Set([...(highlight?.objects ?? []), ...extraIds, ...(several && !selection ? several.objects : [])])
+		const ids = new Set([...(highlight?.objects ?? []), ...extraIds])
 		if (ids.size === 0) return setLit({ meshes: null, overAll: false, copper: false })
 		let live = true
 		const overAll = extraIds.length > 0 || (selection !== null && selection.kind !== "component" && selection.kind !== "pcbComponent")
@@ -771,7 +743,7 @@ export function View3d({
 		return () => {
 			live = false
 		}
-	}, [ready, highlight, selection, loaded, extraIds, several, copperPicked])
+	}, [ready, highlight, selection, loaded, extraIds, copperPicked])
 
 	// Framing requests (the inspector's 3D button, a net from the tree): look straight at it, from the
 	// side it is on (a bottom-side part from below); something on both sides, from the side shown.
@@ -970,23 +942,9 @@ export function View3d({
 			)}
 			{taking && <div className="view3d-hold" />}
 			{status === "none" && <div className="view-message">This project has no board</div>}
-			{ready && !embedded && !preloaded && <ViewCard realistic={realistic} blocked={blocked} solder={solderShown} onSolder={showSolder} copper={copperPicked ? copperShown : null} onCopper={showCopper} />}
-			{/* (a host that loads boards itself keeps to switches: its view has buttons of its own beside them) */}
-			{ready && !embedded && preloaded && (
-				<div className={`view3d-switches${panelOpen ? " shifted" : ""}`}>
-					<ProjectionToggle value={projection} />
-					<button
-						className="solder-toggle"
-						aria-pressed={solderShown}
-						onClick={() => showSolder(!solderShown)}
-					>
-						Solder
-					</button>
-				</div>
-			)}
+			{ready && !embedded && <ViewCard realistic={realistic} blocked={blocked} solder={solderShown} onSolder={showSolder} copper={copperPicked ? copperShown : null} onCopper={showCopper} />}
 			{ready && !embedded && copperPicked && (
 				<div className={`copper-bar${panelOpen ? " shifted" : ""}`}>
-					{preloaded && <CopperViewToggle value={copperShown} onChange={showCopper} />}
 					{labelled.length > 0 && <SelectedNets nets={labelled.map(l => l.net)} pcb={data?.pcb ?? null} onHover={setNetHover} />}
 				</div>
 			)}
@@ -999,7 +957,7 @@ export function View3d({
 				</div>
 			)}
 			{ready && !embedded && <div ref={tagHost} className="view3d-net-tags" role="status" aria-label="Highlighted net" />}
-			{ready && !embedded && hoverNet && options.hoverName && !labelled.some(l => l.net === hoverNet) && (
+			{ready && !embedded && hoverNet && !labelled.some(l => l.net === hoverNet) && (
 				<div ref={hoverTag} className="view3d-net-tag" role="status" aria-label="Hovered net">
 					{hoverNet}
 				</div>
@@ -1070,39 +1028,4 @@ function previewKey(o: StepExportOptions): string {
 function previewOptions(o: StepExportOptions): StepExportOptions {
 	const s = stepStyle(o)
 	return { ...o, copperUnderMask: s.solidCopper && s.solidMask && o.copperUnderMask, silkscreen: true, platedHoles: true, maskOneFace: true }
-}
-
-// Perspective / Orthographic, a two-way slider over the top left of the canvas (beside the Objects
-// panel when that is open).
-const PROJECTIONS: { id: Projection3d; label: string }[] = [
-	{ id: "perspective", label: "Perspective" },
-	{ id: "orthographic", label: "Orthographic" },
-]
-
-function ProjectionToggle({ value }: { value: Projection3d }) {
-	const set = useAppStore.getState().setView3dProjection
-	return (
-		<div className="projection-toggle" role="radiogroup" aria-label="Projection" data-value={value}>
-			<span className="projection-thumb" aria-hidden="true" />
-			{PROJECTIONS.map(p => (
-				<button key={p.id} role="radio" aria-checked={value === p.id} onClick={() => set(p.id)}>
-					{p.label}
-				</button>
-			))}
-		</div>
-	)
-}
-
-// How the selected copper shows, under the projection slider while copper is selected.
-function CopperViewToggle({ value, onChange }: { value: CopperView; onChange(v: CopperView): void }) {
-	return (
-		<div className="projection-toggle copper-toggle" role="radiogroup" aria-label="Selected copper" data-value={value}>
-			{value !== "highlight" && <span className="projection-thumb" aria-hidden="true" />}
-			{COPPER_VIEWS.map(v => (
-				<button key={v.id} role="radio" aria-checked={value === v.id} onMouseDown={e => e.preventDefault()} onClick={() => onChange(v.id)}>
-					{v.label}
-				</button>
-			))}
-		</div>
-	)
 }

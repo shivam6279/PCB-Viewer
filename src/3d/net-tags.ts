@@ -511,7 +511,7 @@ export class NetTags {
 	// The view's own controls over the canvas, kept clear of labels.
 	private controls(): Box[] {
 		const c = this.engine.canvas.getBoundingClientRect()
-		return [...(this.host.parentElement?.querySelectorAll(".projection-toggle, .view-card, .net-table, .view-cube, .pcb-layers") ?? [])].map(e => {
+		return [...(this.host.parentElement?.querySelectorAll(".view-card, .net-table, .view-cube, .pcb-layers") ?? [])].map(e => {
 			const r = e.getBoundingClientRect()
 			return { x: r.left - c.left, y: r.top - c.top, w: r.width, h: r.height }
 		})

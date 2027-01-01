@@ -87,9 +87,8 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   ("/Sheet/NAME", "Net-(R1-Pad2)"), bus members joined by name, scope always hierarchical. Checked
   against netlists KiCad itself exports (`tests/corpus/kicad-compile.test.ts`, KiCad demos at
   `D:/Projects/KiCad-demos`, netlists by `kicad-cli sch export netlist` into scratch/kicad-ref).
-- `src/embed/kicad/` + `kicad-view.html`: the 3D view alone, run inside a KiCad build's board editor (WebView2).
-  `host.ts` lists the messages both ways (board and model addresses, place, selection by uuid, keys). Built by
-  `vite.kicad.config.ts` into `dist-kicad`, not part of the site; with `ModelFiles.resolved` no model is downloaded.
+- This repo is the viewer site. Pages for the owner's KiCad build (its 3D view, its compare window) live in that project, which has its
+  own copy of what they need: never add code for it here.
 - `src/source/` project sources (folder, dropped entries, zip). `src/model/` hierarchy, project load,
   per-sheet connectivity, project net compile (`compile.ts`). `src/parse/` altiumts wrappers, the parse
   worker (`parse.worker.ts` via Comlink) and `project-data.ts` (sheets + compile + board, built once).
@@ -144,7 +143,7 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   partly in a mask opening, is open on that side (`exposed-vias.ts`, applied to the scene by the 3D side only: a commit comparison
   must see the vias as the files have them).
 - View card (`ViewCard.tsx`, top left, folds and drags like the PCB Layers card): projection, look, solder, selected copper; under it the
-  Realistic look's settings. All in `look.ts` (zustand, localStorage `view3d.look`). A host that loads boards itself (KiCad) keeps the old switches.
+  Realistic look's settings. All in `look.ts` (zustand, localStorage `view3d.look`).
 - Realistic look (`src/3d/realistic/`, off by default, a dynamic import from View3d: nothing of it may load while off). `realistic.ts` is the
   controller: it draws in place of the engine's own picture (`BoardEngine.painter`), a coarse frame while the view moves, passes until clean at rest,
   a new picture when what is shown changes (`content`). `trace.ts` the path tracer (WebGL2 fragment shaders, `*.glsl`; in main.glsl's long lines
@@ -220,8 +219,9 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   `T(x,y,dz)·Rz·Ry·Rx`, bottom `T(x,y,-T-dz)·Rx(180°)·Rz·Ry·Rx` (corpus test checks all 441 Cubli bodies).
   occt-import-js returns colours LINEAR and misses/misorders some styles: solid colours come from
   `step-styles.ts`, mapped by solid + face order. Camera state is relative to the board's geometric
-  centre (orientation + distance + a screen-plane offset; never a world-space target). Turns pivot on the
-  middle of the screen at the board's mid-plane (`orbit.ts`). Ray tests through three-mesh-bvh trees
+  centre (orientation + distance + a screen-plane offset; never a world-space target). A mouse drag turns
+  about the point it was grabbed at (part or board; beside the board, the board's centre: `grabbed` in `engine.ts`), the view
+  cube about the middle of the screen at the board's mid-plane (`rotationPivot`, `orbit.ts`). Ray tests through three-mesh-bvh trees
   built in the 3D worker (keep ALL serialised fields). A net/object highlight is a second render pass over
   a cleared depth buffer. Bump `CACHE_VERSION` in `step-mesh.ts` whenever mesh/colour output changes.
 - Keys: 1-4 switch SCH/PCB/3D/BOM (Viewer, `tabEnabled`); on PCB, Shift+S layer mode, Ctrl+Shift+wheel and
@@ -246,7 +246,7 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   part bodies but not the board (front faces only).
 - 3D view cube (`ViewCube.tsx`, top right, see-through, faces depth-sorted with preserve-3d): CSS 3D faces set from
   the camera after every frame (`onRender`); a face click eases the view straight to that side about the
-  mouse-turn pivot (`showFace`, faces in `CUBE_FACES`); a drag on it turns the board; hover arrows turn about one
+  middle of the screen (`rotationPivot`; `showFace`, faces in `CUBE_FACES`); a drag on it turns the board; hover arrows turn about one
   view axis (`stepTurn` a quarter turn on click, `turnAbout` on drag).
 - Browser tab title: `PCBV-<project name>` while a project is open, else `PCBV` (App.tsx).
 - Test hooks: `.pcb-canvas.__pcb` = `{ scene, toClient(x,y), camera(), layers(), view(cx,cy,scale), timing(), hover(), padPart(), glow(), pick(x,y), hits(x,y) }`;

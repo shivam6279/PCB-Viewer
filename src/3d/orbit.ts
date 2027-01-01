@@ -17,7 +17,7 @@ export interface OrbitBoard {
 
 const GRAZING = 1e-3 // |dir.z| below this: the centre line runs along the board
 
-// The point the view turns about: where the line through the middle of the screen crosses the board's
+// The point the view cube turns the view about: where the line through the middle of the screen crosses the board's
 // mid-plane (half-way through its thickness), so what is in the middle stays there while turning.
 // Seen edge-on, or with the middle of the screen off the board, it is the nearest point of that plane,
 // kept within the board's outline box so the pivot never runs off to infinity.
