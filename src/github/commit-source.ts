@@ -1,5 +1,5 @@
-import { isInSkippedDir } from "../source/skip"
-import { SourceFileNotFound, type ProjectSource } from "../source/types"
+import { isInSkippedDir } from "../core/source/skip"
+import { SourceFileNotFound, type ProjectSource } from "../core/source/types"
 import type { GitHub, RepoRef } from "./github"
 
 const LFS_MAGIC = "version https://git-lfs"
@@ -7,6 +7,7 @@ const LFS_MAGIC = "version https://git-lfs"
 // One repo at one commit, rooted at the repo root so a project's "..\Shared\X.SchDoc" resolves.
 export class GitCommitSource implements ProjectSource {
 	readonly name: string
+	readonly revision: string
 	private files: Promise<Map<string, string>> | null = null
 	private requested = new Set<string>()
 	private finished = new Set<string>()
@@ -19,7 +20,8 @@ export class GitCommitSource implements ProjectSource {
 		readonly sha: string,
 		readonly scope = "", // the project folder: all that gets listed if GitHub truncates the tree
 	) {
-		this.name = `${ref.repo} @ ${sha.slice(0, 7)}`
+		this.revision = sha.slice(0, 7)
+		this.name = `${ref.repo} @ ${this.revision}`
 	}
 
 	private tree(): Promise<Map<string, string>> {

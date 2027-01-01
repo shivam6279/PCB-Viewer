@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react"
 import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react"
 import { useAppStore } from "../app/store"
-import { CARD_HOME, LOOK_DEFAULTS, setLook, useLook, type LookSettings } from "./look"
-import type { CopperView } from "./copper-view"
+import { CARD_HOME, setLook, useLook } from "./look"
+import { LOOK_DEFAULTS, type LookSettings } from "../core/3d/look-state"
+import type { CopperView } from "../core/3d/copper-view"
 
 const PANEL = 248 // px: the Objects panel, open beside it
 

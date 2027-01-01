@@ -1,12 +1,12 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, test } from "vitest"
-import { labelName } from "../../src/kicad/schematic"
-import { atom, child, children, field, parseSexpr } from "../../src/kicad/sexpr"
-import { compileInstances } from "../../src/model/compile"
-import { loadProject } from "../../src/model/load-project"
-import { localParser } from "../../src/parse/parser"
-import { buildProjectData } from "../../src/parse/project-data"
+import { labelName } from "../../src/core/kicad/schematic"
+import { atom, child, children, field, parseSexpr } from "../../src/core/kicad/sexpr"
+import { compileInstances } from "../../src/core/model/compile"
+import { loadProject } from "../../src/core/model/load-project"
+import { localParser } from "../../src/core/parse/parser"
+import { buildProjectData } from "../../src/core/parse/project-data"
 import { NodeDirSource } from "../node-dir-source"
 
 // KiCad's demo projects (KICAD_CORPUS), each checked against the netlist KiCad itself exports for it

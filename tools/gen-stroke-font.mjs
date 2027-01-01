@@ -1,4 +1,4 @@
-// Dev tool: writes src/pcb/stroke-font.ts from the public-domain Hershey "Sans 1-stroke" (futural)
+// Dev tool: writes src/core/pcb/stroke-font.ts from the public-domain Hershey "Sans 1-stroke" (futural)
 // glyphs in the hersheytext package, normalised so cap height = 1 and the baseline is y = 0 (y up).
 // A freely available single-stroke sans for PCB text.
 // Usage: node tools/gen-stroke-font.mjs
@@ -26,5 +26,5 @@ export interface StrokeGlyph {
 
 export const STROKE_GLYPHS: Record<string, StrokeGlyph> = ${JSON.stringify(Object.fromEntries(glyphs.map(g => [g.ch, { w: g.w, strokes: g.strokes }])))}
 `
-writeFileSync("src/pcb/stroke-font.ts", out)
+writeFileSync("src/core/pcb/stroke-font.ts", out)
 console.log("glyphs", glyphs.length, "bytes", out.length)

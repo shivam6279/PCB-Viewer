@@ -2,10 +2,10 @@
 import { afterEach, expect, test, vi } from "vitest"
 import { cleanup, render, render as rtl, screen, waitFor } from "@testing-library/react"
 import { SchematicView } from "./SchematicView"
-import { MemorySource } from "../source/memory-source"
-import type { Parser } from "../parse/parser"
-import type { ProjectSummary } from "../model/load-project"
-import type { HierarchyNode } from "../model/hierarchy"
+import { MemorySource } from "../core/source/memory-source"
+import type { Parser } from "../core/parse/parser"
+import type { ProjectSummary } from "../core/model/load-project"
+import type { HierarchyNode } from "../core/model/hierarchy"
 
 afterEach(cleanup)
 

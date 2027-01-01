@@ -2,9 +2,9 @@ import { join } from "node:path"
 import { describe, expect, test } from "vitest"
 import { CORPUS, hasCorpus } from "./env"
 import { NodeDirSource } from "../node-dir-source"
-import { findProjects, loadProject } from "../../src/model/load-project"
-import { flattenHierarchy } from "../../src/model/hierarchy"
-import { localParser } from "../../src/parse/parser"
+import { findProjects, loadProject } from "../../src/core/model/load-project"
+import { flattenHierarchy } from "../../src/core/model/hierarchy"
+import { localParser } from "../../src/core/parse/parser"
 
 describe.skipIf(!hasCorpus)("loadProject on the local corpus", () => {
 	test("Cubli: REPEAT channels and the board are present, outputs are not", async () => {

@@ -1,23 +1,8 @@
-import { create } from "zustand"
+import { useStore, type StoreApi } from "zustand"
+import { LOOK_DEFAULTS, lookStore, type LookSettings, type LookState } from "../core/3d/look-state"
 
 // How the 3D view is drawn, and the settings of its Realistic look (the View card, ViewCard.tsx). Remembered in
 // this browser. The look itself is in realistic/, loaded only once it is chosen: nothing of it is imported here.
-export type SetupName = "studio" | "soft" | "side" | "dark"
-
-export interface LookSettings {
-	setup: SetupName // the lights
-	turn: number // degrees they are turned about the board
-	warmth: number // kelvin
-	bright: number // stops
-	finish: number // of bare pads: 0 HASL, 1 ENIG, 2 OSP
-	vias: number // 0 tented, 1 plugged, 2 capped
-	along: "X" | "Y" // which way the glass cloth's lines run
-	wave: number // µm the cloth shows through the mask
-	texture: number // % on the parts
-	film: number // % of film grain
-}
-
-export const LOOK_DEFAULTS: LookSettings = { setup: "studio", turn: 0, warmth: 5500, bright: 0, finish: 1, vias: 0, along: "Y", wave: 1.5, texture: 35, film: 15 }
 
 interface Kept extends LookSettings {
 	look: "standard" | "realistic"
@@ -52,15 +37,7 @@ export function readLook(text: string | null): Kept {
 	return out as unknown as Kept
 }
 
-interface Look extends Kept {
-	state: "off" | "preparing" | "updating" | "refining" | "finished" | "failed" // of the realistic picture
-	refined: number // 0..100, while refining
-	looking: boolean // the realistic picture is on screen: nothing on the board is picked, lit up or measured
-	lamps: { held: boolean; moved: number } // a slider of the lights held; how often one was moved
-	taking: number | null // a snapshot being taken: how far it is, 0..1
-	said: string // how the last one ended, for a few seconds
-	camera: { snapshot(width: number): void; cancel(): void; aspect(): number } | null // the view that can take one
-}
+interface Look extends LookState, Kept {}
 
 function stored(): Kept {
 	try {
@@ -70,7 +47,10 @@ function stored(): Kept {
 	}
 }
 
-export const useLook = create<Look>(() => ({ ...stored(), state: "off", refined: 0, looking: false, lamps: { held: false, moved: 0 }, taking: null, said: "", camera: null }))
+// (the same store, with what is remembered of the card beside it)
+const store = lookStore as StoreApi<Look>
+store.setState(stored())
+export const useLook = Object.assign(<T = Look>(of: (s: Look) => T = s => s as unknown as T) => useStore(store, of), store)
 
 export function setLook(part: Partial<Kept>) {
 	useLook.setState(part)

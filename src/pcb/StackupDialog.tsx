@@ -1,7 +1,7 @@
 import { Backdrop } from "../shell/Backdrop"
 import { X } from "lucide-react"
 import { useEffect, useState } from "react"
-import { stackupThickness, type StackupKind, type StackupLayer } from "./stackup"
+import { stackupThickness, type StackupKind, type StackupLayer } from "../core/pcb/stackup"
 
 type Unit = "mil" | "mm"
 const UNIT_KEY = "pcb.stackup.unit"

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest"
-import { SourceFileNotFound } from "../source/types"
+import { SourceFileNotFound } from "../core/source/types"
 import type { GitHubClient } from "./client"
 import { GitCommitSource } from "./commit-source"
 import { GitHub } from "./github"

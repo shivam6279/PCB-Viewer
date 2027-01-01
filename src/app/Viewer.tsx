@@ -4,9 +4,10 @@ import { TopBar } from "../shell/TopBar"
 import { ProjectTree } from "../shell/ProjectTree"
 import { DocBar, TAB_ORDER, tabEnabled } from "../shell/DocBar"
 import { loadView3d, ViewArea } from "../shell/ViewArea"
-import { boardKey, boardReader } from "../3d/board-key"
+import { boardKey, boardReader } from "../core/3d/board-key"
+import { useView3dOptions } from "../3d/options"
 import { Inspector } from "../shell/Inspector"
-import { workerParser } from "../parse/worker-parser"
+import { workerParser } from "../core/parse/worker-parser"
 import { loadProjectData } from "./load-project-data"
 import { GitCommitSource } from "../github/commit-source"
 import { CommitSwitcher } from "./CommitSwitcher"
@@ -23,7 +24,7 @@ import { PanelLeftOpen } from "lucide-react"
 import { queryLocalFonts } from "../sch/pdf/local-fonts"
 import { SchPdfDialog } from "../sch/pdf/SchPdfDialog"
 import type { SchPdfOptions } from "../sch/pdf/options"
-import { flattenHierarchy } from "../model/hierarchy"
+import { flattenHierarchy } from "../core/model/hierarchy"
 import { createPortal } from "react-dom"
 
 export function Viewer() {
@@ -115,13 +116,13 @@ export function Viewer() {
 	useEffect(() => {
 		if (!source || !boardPath || !project?.documents.some(d => d.path === boardPath && d.exists)) return
 		void loadView3d()
-		void import("../3d/prefetch").then(m => m.startBoard3d(boardKey(source, boardPath), boardReader(source, boardPath)))
+		void import("../core/3d/prefetch").then(m => m.startBoard3d(boardKey(source, boardPath), boardReader(source, boardPath), { silkClearance: useView3dOptions.getState().silkClearance }))
 	}, [source, boardPath, project])
 	useEffect(() => {
 		if (!primaryData?.pcb || !source || !boardPath) return
-		void import("../3d/prefetch").then(m =>
+		void import("../core/3d/prefetch").then(m =>
 			m
-				.load3d(parser, primaryData, boardKey(source, boardPath), boardReader(source, boardPath))
+				.load3d(parser, primaryData, boardKey(source, boardPath), boardReader(source, boardPath), { silkClearance: useView3dOptions.getState().silkClearance })
 				.done.then(r => r && useAppStore.getState().setView3dPrepared(true))
 				.catch(() => {}),
 		)

@@ -4,11 +4,11 @@ import { describe, expect, test } from "vitest"
 import occtFactory from "occt-import-js"
 import { parseAltiumFile } from "altiumts"
 import { CORPUS, hasCorpus, listCorpusDocs } from "./env"
-import { extractBoard3d, stepBytes } from "../../src/3d/board3d"
-import { buildPcbScene } from "../../src/pcb/scene"
-import { outerLayers } from "../../src/3d/board-geometry"
-import { estimateStep, exportStep } from "../../src/3d/step-export/export-step"
-import { DEFAULT_STEP_OPTIONS, estimateBytes, type StepExportOptions } from "../../src/3d/step-export/options"
+import { extractBoard3d, stepBytes } from "../../src/core/3d/board3d"
+import { buildPcbScene } from "../../src/core/pcb/scene"
+import { outerLayers } from "../../src/core/3d/board-geometry"
+import { estimateStep, exportStep } from "../../src/core/3d/step-export/export-step"
+import { DEFAULT_STEP_OPTIONS, estimateBytes, type StepExportOptions } from "../../src/core/3d/step-export/options"
 
 async function exportBoard(path: string, options: StepExportOptions = DEFAULT_STEP_OPTIONS) {
 	const doc = parseAltiumFile(new Uint8Array(readFileSync(path))).document as any

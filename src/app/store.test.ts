@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "vitest"
 import { useAppStore } from "./store"
-import { MemorySource } from "../source/memory-source"
-import type { ProjectSummary } from "../model/load-project"
+import { MemorySource } from "../core/source/memory-source"
+import type { ProjectSummary } from "../core/model/load-project"
 
 const project: ProjectSummary = {
 	name: "Board",

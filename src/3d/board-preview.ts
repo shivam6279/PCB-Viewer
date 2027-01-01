@@ -4,20 +4,21 @@
 // view's engine on a canvas kept off screen, straight down on the top (orthographic: a plan, no
 // perspective), cropped to what was drawn on a see-through background. Its facts (size, layers, parts)
 // come from the same load. Kept per commit for the session.
-import { buildData } from "../app/load-project-data"
+import { buildData } from "../core/model/build-data"
 import type { BoardPreview, StoredPreview } from "../app/stored-preview"
 import { GitCommitSource } from "../github/commit-source"
 import type { GitHub } from "../github/github"
-import { loadProject } from "../model/load-project"
-import { workerParser } from "../parse/worker-parser"
-import type { PcbScene } from "../pcb/scene"
-import { dirname } from "../source/paths"
-import { boardKey, boardReader } from "./board-key"
-import type { Board3d } from "./board3d"
-import { BoardEngine, FOV } from "./engine"
-import { MM } from "./frame"
-import { load3d } from "./prefetch"
-import { buildSolder } from "./solder"
+import { loadProject } from "../core/model/load-project"
+import { workerParser } from "../core/parse/worker-parser"
+import type { PcbScene } from "../core/pcb/scene"
+import { dirname } from "../core/source/paths"
+import { boardKey, boardReader } from "../core/3d/board-key"
+import type { Board3d } from "../core/3d/board3d"
+import { BoardEngine, FOV } from "../core/3d/engine"
+import { MM } from "../core/3d/frame"
+import { useView3dOptions } from "./options"
+import { load3d } from "../core/3d/prefetch"
+import { buildSolder } from "../core/3d/solder"
 
 const DRAW_PX = 640 // CSS px of the drawing's longer side, before it is cropped
 const ROOM = 1.3 // the drawing's view: the board's box and this much more, so nothing is cut off
@@ -76,7 +77,7 @@ async function render(gh: GitHub, ref: { owner: string; repo: string }, sha: str
 	const data = await buildData(source, project, parser)
 	check()
 	if (!data.pcb) return null
-	const loaded = await load3d(parser, data, boardKey(source, pcb.path), boardReader(source, pcb.path), "preview").done
+	const loaded = await load3d(parser, data, boardKey(source, pcb.path), boardReader(source, pcb.path), { side: "preview", silkClearance: useView3dOptions.getState().silkClearance }).done
 	check()
 	if (!loaded) return null
 

@@ -1,4 +1,4 @@
-import { dirname, joinPath } from "../source/paths"
+import { dirname, joinPath } from "../core/source/paths"
 import type { CommitInfo, GitHub, RepoRef } from "./github"
 
 // The folders whose commits make up a project's history: its own folder, plus the folder of every

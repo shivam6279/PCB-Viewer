@@ -1,4 +1,4 @@
-// Dev tool: writes src/kicad/newstroke-glyphs.ts, the glyphs of KiCad's Newstroke stroke font that
+// Dev tool: writes src/core/kicad/newstroke-glyphs.ts, the glyphs of KiCad's Newstroke stroke font that
 // schematics use (U+0020 to U+24FF: Latin, Greek, Cyrillic, punctuation, symbols, arrows, maths), from
 // KiCad's common/newstroke_font.cpp. The generated file keeps that file's licence (GPL v2 or later).
 // Usage: node tools/gen-kicad-font.mjs <path to newstroke_font.cpp>
@@ -17,5 +17,5 @@ const out = `${header}
 export const NEWSTROKE_FIRST = 0x20
 export const NEWSTROKE: string[] = ${JSON.stringify(glyphs)}
 `
-writeFileSync("src/kicad/newstroke-glyphs.ts", out)
+writeFileSync("src/core/kicad/newstroke-glyphs.ts", out)
 console.log(`${glyphs.length} glyphs, ${Math.round(out.length / 1024)} KB`)

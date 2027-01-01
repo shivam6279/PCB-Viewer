@@ -1,5 +1,6 @@
 import { expect, test } from "vitest"
-import { LOOK_DEFAULTS, readLook } from "./look"
+import { readLook } from "./look"
+import { LOOK_DEFAULTS } from "../core/3d/look-state"
 
 test("nothing remembered: the standard look, with the realistic one's defaults", () => {
 	expect(readLook(null)).toEqual({ ...LOOK_DEFAULTS, look: "standard", folded: false, at: null })

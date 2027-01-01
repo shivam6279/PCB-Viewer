@@ -1,8 +1,8 @@
 import { ChevronDown, ChevronUp, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { useAppStore } from "../app/store"
-import { snapShape, TARGET_COLOURS } from "./draw"
-import { isCircle, MEASURE_MODES, MODE_LABELS, SNAP_KINDS, SNAP_NAMES, SNAP_LABELS, TARGET_NAMES, type Measure, type SnapKind, type SnapTarget } from "./measure"
+import { snapShape, TARGET_COLOURS } from "../core/measure/draw"
+import { isCircle, MEASURE_MODES, MODE_LABELS, SNAP_KINDS, SNAP_NAMES, SNAP_LABELS, TARGET_NAMES, type Measure, type SnapKind, type SnapTarget } from "../core/measure/measure"
 
 // The ruler's bar along the bottom of the view while it is on: what is measured (two points: distance,
 // X or Y; one click on a circle: radius or diameter; Space cycles within the sort), what points snap

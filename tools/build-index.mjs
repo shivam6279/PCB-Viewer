@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-// Folders that never hold source documents but can be large; same rule as src/source/skip.ts.
+// Folders that never hold source documents but can be large; same rule as src/core/source/skip.ts.
 const SKIP_EXACT = new Set(["history", "__previews", "node_modules", "project outputs", "project logs"])
 const SKIP_PREFIX = ["project logs for ", "project outputs for "]
 const skipDir = name => {

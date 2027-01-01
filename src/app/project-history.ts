@@ -1,8 +1,8 @@
 import { GitCommitSource } from "../github/commit-source"
 import type { GitHub, RepoRef } from "../github/github"
 import { ProjectHistory, projectFolders } from "../github/history"
-import { workerParser } from "../parse/worker-parser"
-import { dirname } from "../source/paths"
+import { workerParser } from "../core/parse/worker-parser"
+import { dirname } from "../core/source/paths"
 
 // The history covers the project's folder plus folders it borrows documents from. That is fixed for a
 // commit, so it is cached by sha: coming back here doesn't wait on the parse worker (busy compiling

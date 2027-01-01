@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vitest"
 import { CORPUS, hasCorpus } from "./env"
 import { NodeDirSource } from "../node-dir-source"
-import { findProjects, loadProject } from "../../src/model/load-project"
-import { localParser } from "../../src/parse/parser"
-import { basename } from "../../src/source/paths"
+import { findProjects, loadProject } from "../../src/core/model/load-project"
+import { localParser } from "../../src/core/parse/parser"
+import { basename } from "../../src/core/source/paths"
 
 describe.skipIf(!hasCorpus)("rendering every corpus sheet", () => {
 	test("each existing sheet of each project renders to a non-trivial SVG", async () => {

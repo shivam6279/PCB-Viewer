@@ -1,34 +1,35 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
-import type { PcbData } from "../parse/extract-pcb"
+import type { PcbData } from "../core/parse/extract-pcb"
 import type * as THREE from "three"
 import { EyeOff } from "lucide-react"
 import { useAppStore } from "../app/store"
 import { usePane, usePaneData, usePaneSelection, type ViewLink } from "../app/pane"
-import type { Parser } from "../parse/parser"
-import { componentSelection, netSelection, pcbNetName, partIndex, partKey, partLabel, pcbComponentIndex, pcbHighlight, selectionSide } from "../pcb/selection"
-import { LAYER_MODES, MODE_NAMES, type LayerMode } from "../pcb/layer-state"
-import type { PcbScene } from "../pcb/scene"
-import { BoardEngine, type CameraState, type CubeFace } from "./engine"
-import { NetTags } from "./net-tags"
-import { COPPER_LEVELS, copperView, nextCopperView, type CopperView } from "./copper-view"
+import type { Parser } from "../core/parse/parser"
+import { componentSelection, netSelection, pcbNetName, partIndex, partKey, partLabel, pcbComponentIndex, pcbHighlight, selectionSide } from "../core/pcb/selection"
+import { LAYER_MODES, MODE_NAMES, type LayerMode } from "../core/pcb/layer-state"
+import type { PcbScene } from "../core/pcb/scene"
+import { BoardEngine, type CameraState, type CubeFace } from "../core/3d/engine"
+import { NetTags } from "../core/3d/net-tags"
+import { COPPER_LEVELS, copperView, nextCopperView, type CopperView } from "../core/3d/copper-view"
 import { useView3dOptions } from "./options"
-import { whenIdle } from "../app/idle"
+import { whenIdle } from "../core/util/idle"
 import { ObjectsPanel, type Objects3dState } from "./ObjectsPanel"
 import { ViewCube } from "./ViewCube"
 import { ViewCard } from "./ViewCard"
 import { useLook } from "./look"
-import type { RealisticView } from "./realistic/realistic"
-import { load3d, type Loaded3d } from "./prefetch"
-import type { ReadBoard } from "./board-key"
-import type { GeoMesh } from "./board-geometry"
-import { drawMeasure, drawSnapMarker, measureAt, type DrawnMeasure } from "../measure/draw"
+import type { RealisticView } from "../core/3d/realistic/realistic"
+import { load3d, type Loaded3d } from "../core/3d/prefetch"
+import type { ReadBoard } from "../core/3d/board-key"
+import type { GeoMesh } from "../core/3d/board-geometry"
+import { drawMeasure, drawSnapMarker, measureAt, type DrawnMeasure } from "../core/measure/draw"
 import { MeasureBar, MeasureLegend } from "../measure/MeasureBar"
 import { MeasureTool, measureKey } from "../measure/tool"
-import { buildSolder } from "./solder"
-import { estimateBytes, STEP_OPTIONS_KEY, stepStyle, type StepEstimate, type StepExportOptions, type StepQuality } from "./step-export/options"
-import { partSizes, smallParts } from "./step-export/small-parts"
+import { buildSolder } from "../core/3d/solder"
+import { estimateBytes, stepStyle, type StepEstimate, type StepExportOptions, type StepQuality } from "../core/3d/step-export/options"
+import { STEP_OPTIONS_KEY } from "./step-settings"
+import { partSizes, smallParts } from "../core/3d/step-export/small-parts"
 import { StepExportPanel } from "./StepExportPanel"
-import { notFittedPaths, type ProjectVariant } from "../model/variants"
+import { notFittedPaths, type ProjectVariant } from "../core/model/variants"
 import { useEmbed3d } from "../embed/bridge"
 
 // Alt+1–6, in the usual CAD order.
@@ -46,7 +47,7 @@ const EXPORT_PREVIEWS = 4 // export previews kept (see previewKey)
 const SNAP_PX = 10 // CSS px: how far the ruler reaches for something to snap to
 
 // The Realistic look: its code loads when it is first chosen.
-const loadRealistic = () => import("./realistic/realistic")
+const loadRealistic = () => import("../core/3d/realistic/realistic")
 
 const HIDDEN_AT_FIRST = ["solder"] // (built only when first shown)
 const defaultObjects = (): Objects3dState => ({ side: null, hiddenKinds: new Set(HIDDEN_AT_FIRST) })
@@ -192,7 +193,7 @@ export function View3d({
 	useEffect(() => {
 		if (!data) return
 		if (!data.pcb) return setLoaded(null)
-		const load = load3d(parser, data, board, readBoard, pane.side)
+		const load = load3d(parser, data, board, readBoard, { side: pane.side, silkClearance: useView3dOptions.getState().silkClearance })
 		setProgress({ done: 0, total: 0 })
 		let live = true
 		const tick = setInterval(() => live && setProgress({ ...load.progress }), 150)
@@ -315,7 +316,7 @@ export function View3d({
 		}
 		const hover = (shift: boolean) => {
 			if (embedded() || lookingRef.current) return glowTo(null)
-			let net = pointer && shift ? e.netAt(pointer.x, pointer.y, true) : null
+			let net = pointer && shift ? e.netAt(pointer.x, pointer.y, () => true) : null
 			if (shift && held && !held.armed && pointer) {
 				if (held.quiet === undefined) held.quiet = net
 				if (net === held.quiet) net = null
@@ -844,7 +845,7 @@ export function View3d({
 		}
 		let job = cache.built.get(key)
 		if (job) cache.built.delete(key)
-		else job = loaded.exportPreview(previewOptions(draft))
+		else job = loaded.exportPreview(previewOptions(draft), previewSilk)
 		cache.built.set(key, job)
 		for (const k of cache.built.keys()) if (cache.built.size > EXPORT_PREVIEWS) cache.built.delete(k)
 		let live = true

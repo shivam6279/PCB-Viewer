@@ -2,7 +2,7 @@ import { join } from "node:path"
 import { describe, expect, test } from "vitest"
 import { CORPUS, hasCorpus } from "./env"
 import { projectData } from "./project-data"
-import { getPcbScene } from "../../src/parse/project-data"
+import { getPcbScene } from "../../src/core/parse/project-data"
 
 describe.skipIf(!hasCorpus)("designators", () => {
 	// PnP places CAN_PHY.SchDoc by two sheet symbols (CAN0, CAN1) and stepper_driver.SchDoc by eight:

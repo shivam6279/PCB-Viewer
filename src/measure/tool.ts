@@ -4,8 +4,8 @@
 // same sort meanwhile (distance, X, Y; radius, diameter). The view supplies where screen points land
 // (the host) and redraws.
 import { useAppStore } from "../app/store"
-import { TEXT_PX } from "./draw"
-import { isCircle, nextMode, SNAP_NAMES, type Measure, type MeasureMode, type MeasurePoint, type Vec3 } from "./measure"
+import { TEXT_PX } from "../core/measure/draw"
+import { isCircle, nextMode, SNAP_NAMES, type Measure, type MeasureMode, type MeasurePoint, type Vec3 } from "../core/measure/measure"
 
 export interface ToolHost {
 	point(clientX: number, clientY: number, free: boolean): MeasurePoint | null

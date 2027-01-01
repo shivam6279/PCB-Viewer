@@ -5,11 +5,11 @@ import * as THREE from "three"
 import occtFactory from "occt-import-js"
 import { parseAltiumFile } from "altiumts"
 import { CORPUS, hasCorpus, listCorpusDocs } from "./env"
-import { extractBoard3d } from "../../src/3d/board3d"
-import { buildBoardGeometry } from "../../src/3d/board-geometry"
-import { buildPcbScene } from "../../src/pcb/scene"
-import { bodyMatrix } from "../../src/3d/components"
-import { MM } from "../../src/3d/frame"
+import { extractBoard3d } from "../../src/core/3d/board3d"
+import { buildBoardGeometry } from "../../src/core/3d/board-geometry"
+import { buildPcbScene } from "../../src/core/pcb/scene"
+import { bodyMatrix } from "../../src/core/3d/components"
+import { MM } from "../../src/core/3d/frame"
 
 const CUBLI = join(CORPUS, "Cubli/Main Board/STM32/Cubli.PcbDoc")
 

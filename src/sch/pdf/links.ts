@@ -1,8 +1,8 @@
 // Where each port, sheet entry and sheet symbol of a sheet instance leads: the other end of its
 // connection, for the PDF's links. Pure: the compiled project, the hierarchy and the sheets.
-import type { CompiledProject, NetOccurrence } from "../../model/compile"
-import { flattenHierarchy, parseRepeat, type HierarchyNode } from "../../model/hierarchy"
-import type { SheetData } from "../../model/schematic-data"
+import type { CompiledProject, NetOccurrence } from "../../core/model/compile"
+import { flattenHierarchy, parseRepeat, type HierarchyNode } from "../../core/model/hierarchy"
+import type { SheetData } from "../../core/model/schematic-data"
 
 // A link from something drawn on a sheet: the record `i` (an entry or port), or every record of a
 // sheet symbol (`owner`). The target is objects on another instance, or (no objects) its whole page.

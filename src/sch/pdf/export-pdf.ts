@@ -6,22 +6,23 @@
 // the bookmarks follow the hierarchy. Loaded only when an export is asked for.
 import { jsPDF } from "jspdf"
 import { svg2pdf } from "svg2pdf.js"
-import type { ProjectData } from "../../parse/project-data"
-import type { Parser } from "../../parse/parser"
-import type { ProjectSummary } from "../../model/load-project"
-import type { ProjectSource } from "../../source/types"
-import { channelOf, flattenHierarchy, type HierarchyNode } from "../../model/hierarchy"
-import { stripExt } from "../../source/paths"
-import { loadSheet } from "../SchematicView"
-import { unionBox, type Box } from "../sheet-scene"
-import { WILDCARD_COLOR, writeDesignators, writeNetColors, writeNetNames, writeWildcardNames } from "../sheet-text"
+import type { ProjectData } from "../../core/parse/project-data"
+import type { Parser } from "../../core/parse/parser"
+import type { ProjectSummary } from "../../core/model/load-project"
+import type { ProjectSource } from "../../core/source/types"
+import { channelOf, flattenHierarchy, type HierarchyNode } from "../../core/model/hierarchy"
+import { stripExt } from "../../core/source/paths"
+import { useAppStore } from "../../app/store"
+import { loadSheet } from "../../core/sch/load-sheet"
+import { unionBox, type Box } from "../../core/sch/sheet-scene"
+import { WILDCARD_COLOR, writeDesignators, writeNetColors, writeNetNames, writeWildcardNames } from "../../core/sch/sheet-text"
 import { sheetLinks } from "./links"
 import { prepareSvgForPdf, toCp1252 } from "./svg-for-pdf"
 import { embedLocalFonts, pdfStyle, type Embedded, type LocalFont, type PdfStyle } from "./local-fonts"
-import { channelNote, namesPerInstance, WILDCARD, type ChannelNote } from "./channel-note"
+import { channelNote, namesPerInstance, WILDCARD, type ChannelNote } from "../../core/sch/channel-note"
 import type { SchPdfOptions } from "./options"
 import { addFitDests, menuScript, patchMenuLinks, placeholder, type SheetSpot } from "./click-menus"
-import { partFacts } from "../part-facts"
+import { partFacts } from "../../core/sch/part-facts"
 
 const PT_PER_UNIT = 0.72 // a sheet unit is 10 mil
 
@@ -65,7 +66,7 @@ export async function exportSchematicPdf(
 		}
 	}
 	// A shared page shows the sheet as drawn (no channel), a page per instance shows that instance.
-	const sheets = await Promise.all(groups.map(g => loadSheet(source, project, g[0]!.docPath!, g.length > 1 ? null : channelOf(project.hierarchy, g[0]!.id), parser, g.length > 1 ? undefined : g[0]!.id)))
+	const sheets = await Promise.all(groups.map(g => loadSheet(source, project, g[0]!.docPath!, g.length > 1 ? null : channelOf(project.hierarchy, g[0]!.id), parser, useAppStore.getState().variant, g.length > 1 ? undefined : g[0]!.id)))
 	let embedded: Embedded = new Map()
 	const links = sheetLinks(project.hierarchy, compiled, data.sheets)
 	const linked = new Map<string, Set<number>>() // instance -> records some link starts or ends at

@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import type { Rgb } from "../3d/board3d"
+import type { Rgb } from "../core/3d/board3d"
 
 // The 3D view driven from outside (the embed page, inside a host app such as a pick-and-place
 // controller). Parts are named by their board designator. Empty / null = the viewer as usual.

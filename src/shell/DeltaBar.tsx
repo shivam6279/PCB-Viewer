@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useAppStore, type DeltaMode } from "../app/store"
-import type { Deltas } from "../app/use-deltas"
+import type { Deltas } from "../core/diff/deltas"
 import { PickMenu } from "../pcb/PickMenu"
 
 // Comparing, on the doc bar: how the differences show (none, over the view, over it greyed), what

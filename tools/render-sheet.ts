@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { basename } from "node:path"
 import { parseArgs } from "node:util"
 import { Resvg } from "@resvg/resvg-js"
-import { renderSheetSvg } from "../src/parse/altium"
+import { renderSheetSvg } from "../src/core/parse/altium"
 
 const { positionals, values } = parseArgs({
 	allowPositionals: true,

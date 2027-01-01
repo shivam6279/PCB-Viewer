@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { basename, join } from "node:path"
-import { shouldSkipDir } from "../src/source/skip"
-import { SourceFileNotFound, type ProjectSource } from "../src/source/types"
+import { shouldSkipDir } from "../src/core/source/skip"
+import { SourceFileNotFound, type ProjectSource } from "../src/core/source/types"
 
 export class NodeDirSource implements ProjectSource {
 	readonly name: string

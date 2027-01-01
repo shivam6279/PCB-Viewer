@@ -3,19 +3,20 @@ import { useAppStore } from "../app/store"
 import { openSource } from "../app/open"
 import { loadProjectData } from "../app/load-project-data"
 import { PaneContext } from "../app/pane"
-import { workerParser } from "../parse/worker-parser"
-import { MemorySource } from "../source/memory-source"
-import { stripExt } from "../source/paths"
-import { boardKey, boardReader } from "../3d/board-key"
-import type { BoardEngine } from "../3d/engine"
-import type { ProjectSummary } from "../model/load-project"
-import type { ProjectSource } from "../source/types"
-import type { Rgb } from "../3d/board3d"
+import { workerParser } from "../core/parse/worker-parser"
+import { MemorySource } from "../core/source/memory-source"
+import { stripExt } from "../core/source/paths"
+import { boardKey, boardReader } from "../core/3d/board-key"
+import { useView3dOptions } from "../3d/options"
+import type { BoardEngine } from "../core/3d/engine"
+import type { ProjectSummary } from "../core/model/load-project"
+import type { ProjectSource } from "../core/source/types"
+import type { Rgb } from "../core/3d/board3d"
 import { useEmbed3d } from "./bridge"
 import { partShapes } from "./shapes"
 import { pasteOpeningsOut } from "./paste-openings"
-import type { PasteOptions } from "../3d/paste"
-import type { Loaded3d } from "../3d/prefetch"
+import type { PasteOptions } from "../core/3d/paste"
+import type { Loaded3d } from "../core/3d/prefetch"
 
 // The 3D view of one board, alone, for a host app's frame: embed.html?pcb=<url of a .PcbDoc>.
 //
@@ -81,7 +82,7 @@ function showPaste(m: { [k: string]: unknown }) {
 				eng.setBare(false)
 				return
 			}
-			void import("../3d/paste-client")
+			void import("../core/3d/paste-client")
 				.then(({ pasteFor }) => pasteFor(l.scene, l.board, eng.frame, options))
 				.then(paste => {
 					if (request !== pasteRequest) return
@@ -187,13 +188,13 @@ function EmbedView({ source, project, pcbPath }: { source: ProjectSource; projec
 	// As the viewer does: the board's own data starts loading at once, the rest once the project is in
 	useEffect(() => {
 		if (!pcbPath) return
-		void import("../3d/prefetch").then(m => m.startBoard3d(boardKey(source, pcbPath), boardReader(source, pcbPath)))
+		void import("../core/3d/prefetch").then(m => m.startBoard3d(boardKey(source, pcbPath), boardReader(source, pcbPath), { silkClearance: useView3dOptions.getState().silkClearance }))
 	}, [source, pcbPath])
 	useEffect(() => {
 		if (!pcbPath || data.status !== "ready") return
-		void import("../3d/prefetch").then(m =>
+		void import("../core/3d/prefetch").then(m =>
 			m
-				.load3d(parser, data.data, boardKey(source, pcbPath), boardReader(source, pcbPath))
+				.load3d(parser, data.data, boardKey(source, pcbPath), boardReader(source, pcbPath), { silkClearance: useView3dOptions.getState().silkClearance })
 				.done.then(l => {
 					if (!l) return
 					loaded = l

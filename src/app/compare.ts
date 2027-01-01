@@ -1,10 +1,10 @@
-import { fileChanges } from "../diff/diff"
+import { fileChanges } from "../core/diff/diff"
 import { GitCommitSource } from "../github/commit-source"
 import { handleAuthError } from "../github/session"
-import { loadProject, type ProjectSummary } from "../model/load-project"
-import { separateWorkerParser } from "../parse/worker-parser"
-import { dirname, extname, PathIndex } from "../source/paths"
-import { buildData } from "./load-project-data"
+import { loadProject, type ProjectSummary } from "../core/model/load-project"
+import { separateWorkerParser } from "../core/parse/worker-parser"
+import { dirname, extname, PathIndex } from "../core/source/paths"
+import { buildData } from "../core/model/build-data"
 import { useAppStore, type Compare } from "./store"
 
 // Brings the comparison in line with the URL's `vs` for the primary commit just opened: none -> no

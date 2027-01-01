@@ -1,11 +1,13 @@
 import { create } from "zustand"
-import type { ProjectSummary } from "../model/load-project"
-import type { ProjectData } from "../parse/project-data"
-import type { ProjectSource } from "../source/types"
-import type { Parser } from "../parse/parser"
-import type { FileChange } from "../diff/diff"
-import { storedStepOptions, type StepExportOptions } from "../3d/step-export/options"
-import { SNAP_KINDS, type Measure, type MeasureMode, type SnapKind } from "../measure/measure"
+import type { Selection } from "../core/model/selection"
+import type { ProjectSummary } from "../core/model/load-project"
+import type { ProjectData } from "../core/parse/project-data"
+import type { ProjectSource } from "../core/source/types"
+import type { Parser } from "../core/parse/parser"
+import type { FileChange } from "../core/diff/diff"
+import type { StepExportOptions } from "../core/3d/step-export/options"
+import { storedStepOptions } from "../3d/step-settings"
+import { SNAP_KINDS, type Measure, type MeasureMode, type SnapKind } from "../core/measure/measure"
 
 export type ViewTab = "sch" | "pcb" | "3d" | "bom"
 
@@ -23,16 +25,7 @@ export type Screen =
 			activePcbPath: string | null
 	  }
 
-// One thing is selected at a time. A net stays selected across sheets.
-// PCB-only selections: one board object (pad, track, via…), a net or component the schematic does not have.
-export type Selection =
-	| { kind: "net"; netId: number }
-	| { kind: "bundle"; bundleId: number } // a bus or signal harness
-	| { kind: "component"; id: string }
-	| { kind: "pcbObject"; id: number }
-	| { kind: "pcbNet"; name: string }
-	| { kind: "pcbComponent"; index: number }
-	| { kind: "measure"; id: number } // a ruler measurement (PCB or 3D view)
+export type { Selection }
 
 // A request for the schematic view to frame some objects of a sheet instance (after a jump).
 export interface Focus {

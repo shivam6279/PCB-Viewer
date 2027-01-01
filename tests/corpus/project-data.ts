@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { NodeDirSource } from "../node-dir-source"
-import { loadProject } from "../../src/model/load-project"
-import { compileInstances } from "../../src/model/compile"
-import { localParser } from "../../src/parse/parser"
-import { buildProjectData } from "../../src/parse/project-data"
+import { loadProject } from "../../src/core/model/load-project"
+import { compileInstances } from "../../src/core/model/compile"
+import { localParser } from "../../src/core/parse/parser"
+import { buildProjectData } from "../../src/core/parse/project-data"
 
 // A corpus project's data, built as the parse worker builds it.
 export async function projectData(dir: string, prj: string) {

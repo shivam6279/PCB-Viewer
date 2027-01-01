@@ -1,7 +1,7 @@
 import { unzipSync } from "fflate"
-import { MemorySource } from "./memory-source"
-import { normalizePath } from "./paths"
-import { isInSkippedDir } from "./skip"
+import { MemorySource } from "../core/source/memory-source"
+import { normalizePath } from "../core/source/paths"
+import { isInSkippedDir } from "../core/source/skip"
 
 export function zipSource(name: string, bytes: Uint8Array): MemorySource {
 	const entries = unzipSync(bytes, {

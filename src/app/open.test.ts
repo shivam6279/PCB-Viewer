@@ -1,8 +1,8 @@
 import { beforeEach, expect, test } from "vitest"
 import { openSource } from "./open"
 import { useAppStore } from "./store"
-import { MemorySource } from "../source/memory-source"
-import type { Parser } from "../parse/parser"
+import { MemorySource } from "../core/source/memory-source"
+import type { Parser } from "../core/parse/parser"
 
 const enc = (s: string) => new TextEncoder().encode(s)
 const parser: Parser = {

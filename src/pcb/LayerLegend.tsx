@@ -1,8 +1,8 @@
 import { ChevronDown, ChevronRight, ChevronUp, Eye, EyeOff, FlipHorizontal2 } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react"
-import { GROUP_NAMES, GROUP_ORDER } from "./layers"
-import { makeCurrent, MODE_NAMES, nextMode, toggleVisible, type LayerState } from "./layer-state"
-import type { PcbScene } from "./scene"
+import { GROUP_NAMES, GROUP_ORDER } from "../core/pcb/layers"
+import { makeCurrent, MODE_NAMES, nextMode, toggleVisible, type LayerState } from "../core/pcb/layer-state"
+import type { PcbScene } from "../core/pcb/scene"
 
 interface LegendBox {
 	x: number // from the board area's top left (past the Layers/Objects panel when that is open)

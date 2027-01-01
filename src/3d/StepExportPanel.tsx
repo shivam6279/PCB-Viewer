@@ -1,5 +1,5 @@
 import { X } from "lucide-react"
-import { choiceApplies, SMALL_PART_SIZES, STEP_QUALITIES, stepStyle, type StepExportOptions, type StepQuality, type StepToggle } from "./step-export/options"
+import { choiceApplies, SMALL_PART_SIZES, STEP_QUALITIES, stepStyle, type StepExportOptions, type StepQuality, type StepToggle } from "../core/3d/step-export/options"
 
 // Each setting (copperUnderMask only applies with both copper and mask, maskOneFace with the mask, the
 // small parts with the parts: see choiceApplies).

@@ -2,7 +2,7 @@ import { Download, Search } from "lucide-react"
 import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import { usePane, usePaneData, usePaneSelection } from "../app/pane"
 import { useAppStore } from "../app/store"
-import { bomCsv, type BomLine, type BomRef } from "./bom"
+import { bomCsv, type BomLine, type BomRef } from "../core/bom/bom"
 
 type Column = { id: keyof BomLine | "designators"; label: string; className?: string; text(l: BomLine): string }
 

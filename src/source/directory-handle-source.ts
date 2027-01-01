@@ -1,5 +1,5 @@
-import { shouldSkipDir } from "./skip"
-import { SourceFileNotFound, type ProjectSource } from "./types"
+import { shouldSkipDir } from "../core/source/skip"
+import { SourceFileNotFound, type ProjectSource } from "../core/source/types"
 
 export class DirectoryHandleSource implements ProjectSource {
 	readonly name: string

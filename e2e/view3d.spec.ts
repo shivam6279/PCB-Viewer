@@ -126,6 +126,45 @@ test("a net picked in the tree is framed from the top with its copper in colour"
 	await shot(page, "3d-net")
 })
 
+test("a press a page takes for itself gets the moves and the end; the view stays still", async ({ page }) => {
+	await openCubli3d(page)
+	const canvas = (await page.locator(".view3d-canvas").boundingBox())!
+	const x = canvas.x + canvas.width / 2, y = canvas.y + canvas.height / 2
+	await page.evaluate(() => {
+		const e = (document.querySelector(".view3d-canvas") as any).__view3d
+		const log: string[] = ((window as any).__log = [])
+		e.events = { ...e.events, pick: () => log.push("pick"), press: () => ({ move: () => log.push("move"), end: (_: unknown, click: boolean, cancelled: boolean) => (log.push(`end ${click} ${cancelled}`), !click) }) }
+	})
+	const state = () => page.evaluate(() => ({ log: (window as any).__log.splice(0) as string[], view: JSON.stringify((document.querySelector(".view3d-canvas") as any).__view3d.getView()) }))
+	const before = (await state()).view
+	await page.mouse.move(x, y)
+	await page.mouse.down()
+	await page.mouse.move(x + 80, y + 40, { steps: 4 })
+	await page.mouse.up()
+	let s = await state()
+	expect(s.log.at(-1)).toBe("end false false")
+	expect(s.log.slice(0, -1).length).toBeGreaterThan(0)
+	expect(new Set(s.log.slice(0, -1))).toEqual(new Set(["move"]))
+	expect(s.view).toBe(before)
+	// Not wanted after all (a click): a pick as ever.
+	await page.mouse.click(x, y)
+	s = await state()
+	expect(s.log).toEqual(["end true false", "pick"])
+	// The pointer taken away by the browser ends it too.
+	await page.mouse.down()
+	await page.evaluate(() => document.querySelector(".view3d-canvas")!.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 })))
+	expect((await state()).log).toEqual(["end false true"])
+	await page.mouse.up()
+	expect((await state()).log).toEqual([])
+	// None wanted: the drag is the view's.
+	await page.evaluate(() => ((document.querySelector(".view3d-canvas") as any).__view3d.events.press = () => null))
+	await page.mouse.move(x, y)
+	await page.mouse.down()
+	await page.mouse.move(x + 80, y + 40, { steps: 4 })
+	await page.mouse.up()
+	expect((await state()).view).not.toBe(before)
+})
+
 test("a drag turns the board about the point it was grabbed at; beside the board, about the board's centre", async ({ page }) => {
 	await openCubli3d(page)
 	const canvas = (await page.locator(".view3d-canvas").boundingBox())!

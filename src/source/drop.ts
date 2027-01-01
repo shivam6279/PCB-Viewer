@@ -1,6 +1,6 @@
 import { DirectoryHandleSource } from "./directory-handle-source"
 import { entrySource } from "./entry-source"
-import type { ProjectSource } from "./types"
+import type { ProjectSource } from "../core/source/types"
 import { zipSource } from "./zip-source"
 
 export interface DroppedSource {

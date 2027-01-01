@@ -36,6 +36,14 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   or a node script file, and grep afterwards.
 
 ## Code map
+- `src/core/` is the engine: reading the files, drawing the schematic, PCB and 3D views, comparing. Everything else is the
+  site's front end around it (React, stores, GitHub, remembered settings). The core takes settings as arguments and imports no
+  React, no `zustand` but `zustand/vanilla`, no icons, no localStorage and nothing of `src/` outside itself
+  (`core/boundary.test.ts`). A page with more to go by than the files hooks in from outside: `boardService(hooks)`
+  (`3d/board-service.ts`: its own board bytes, model places and stamps) and `parseService(hooks)` on its own workers
+  (`load3d`'s `boardWorker`, `separateWorkerParser`), `load3d`'s `next` (an edited board on the same worker: only the meshes
+  that changed are built, `MeshCache`) and `readMesh`, `EngineEvents.press` (a press it keeps from the view). Another project
+  using the core gets a change only when it takes a newer commit of this one.
 - `src/github/` GitHub source: `config.ts` (OWNER, REPOS — the site reads only these; keep the deploy
   workflow's repo list in step), `client.ts` (fetch wrapper: ETags, paging, rate limits, ≤6 in flight,
   in-memory reuse when anonymous), `static-index.ts` (the index the deploy publishes: commits, branches,
@@ -53,14 +61,14 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   "Not the latest" (`newer-commits.ts`: newer commits that changed the project, on the default branch):
   an amber button by the viewer's commit picker (opens the newest) and a "N newer" badge on GitHub recents.
 - Compare: `?vs=<sha>` on a commit URL. `src/app/compare.ts` loads the second commit on its own parse
-  worker into `store.compare`; `src/diff/diff.ts` (pure) finds changed files by blob sha and changed PCB
+  worker into `store.compare`; `src/core/diff/diff.ts` (pure) finds changed files by blob sha and changed PCB
   objects / SCH record groups by fingerprint. Views read their project through `src/app/pane.ts`
   (`PaneContext`: data, diff flag, red/green mark, viewport `ViewLink`s), so `src/shell/DiffArea.tsx`
-  shows two side by side (mode "Both") with one shared layers panel. Marks (`src/app/use-deltas.ts`, in
+  shows two side by side (mode "Both") with one shared layers panel. Marks (`src/core/diff/deltas.ts`, run by `src/app/use-deltas.ts` in
   Viewer) go on the commit SHOWN, against the other: Primary and Both mark A, Secondary marks B; green =
   only in it, red = only in the other (drawn where the other has it). Doc bar (`DeltaBar.tsx`, always
   there while comparing): status / "N changes" list, No deltas / Deltas / Deltas only (`store.deltas`).
-  Part outlines follow the layer view by side. PCB compares ARTWORK, not objects (`src/diff/artwork.ts`, on `artwork.worker.ts`;
+  Part outlines follow the layer view by side. PCB compares ARTWORK, not objects (`src/core/diff/artwork.ts`, on `artwork.worker.ts`;
   Clipper side `artworkDifference` in `board-geometry.ts`): per layer the merged copper minus drills,
   mask openings, silk/paste/mech, drills, board shape; regions under 1 mil mean width dropped. A part
   moved/added/removed (matched by source id) is its outline, its own objects left out. Copper layers are
@@ -68,12 +76,12 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   match); a layer in one board only is one change. Pieces gathered within 25 mil into areas no larger
   than 300 mil (`ARTWORK_CELL`; big pieces split by grid cell); "N changes" lists them, zooms both.
   Changed objects only say where to look; re-poured pours only where the poured copper differs.
-  Blocks moved together (`src/diff/moves.ts`, pure): items in one commit only, keyed by shape relative to
+  Blocks moved together (`src/core/diff/moves.ts`, pure): items in one commit only, keyed by shape relative to
   their own position, vote for their offset; the biggest offset first, split by place, >= 3 items (>= 8 with
   no part: via grids line up by chance). PCB: matched LAYER BY LAYER (a block is on one layer, shown only
   with it): loose objects + shifted parts (same turn/side, on their side copper layer); vias on Multi-Layer.
   Drawn as one box here, dashed box there, arrow. SCH: record markup made position-relative by `sch-moves.ts`.
-- `src/kicad/` KiCad 6+ projects, read into the same shapes as Altium's (no altiumts): `sexpr.ts` (the
+- `src/core/kicad/` KiCad 6+ projects, read into the same shapes as Altium's (no altiumts): `sexpr.ts` (the
   S-expression reader), `pcb.ts` (.kicad_pcb -> PcbScene/PcbData; mm y-down -> mils y-up; layers get the
   scene's keys F.Cu->TOP, In1.Cu->MID-LAYER1, F.SilkS->TOPOVERLAY..., the rest keep KiCad names),
   `board3d.ts` (stackup, colours, models placed by a whole matrix `Board3dBody.place`: embedded
@@ -83,16 +91,16 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   hierarchical labels = ports, sheet pins = entries; per-instance references; bus aliases),
   `render-sheet.ts` (SVG with the same data-i/k/o tags, so the view, PDF and diff work unchanged),
   `project.ts` (.kicad_pro; sheets found from the root sheet). Format chosen by the bytes:
-  `src/parse/board.ts`, `src/parse/sheet.ts`. Compile: `naming.kicad` gives KiCad's net names
+  `src/core/parse/board.ts`, `src/core/parse/sheet.ts`. Compile: `naming.kicad` gives KiCad's net names
   ("/Sheet/NAME", "Net-(R1-Pad2)"), bus members joined by name, scope always hierarchical. Checked
   against netlists KiCad itself exports (`tests/corpus/kicad-compile.test.ts`, KiCad demos at
   `D:/Projects/KiCad-demos`, netlists by `kicad-cli sch export netlist` into scratch/kicad-ref).
 - This repo is the viewer site. Pages for the owner's KiCad build (its 3D view, its compare window) live in that project, which has its
   own copy of what they need: never add code for it here.
-- `src/source/` project sources (folder, dropped entries, zip). `src/model/` hierarchy, project load,
-  per-sheet connectivity, project net compile (`compile.ts`). `src/parse/` altiumts wrappers, the parse
+- `src/source/` project sources (folder, dropped entries, zip; their shared types in `src/core/source/`). `src/core/model/` hierarchy, project load,
+  per-sheet connectivity, project net compile (`compile.ts`). `src/core/parse/` altiumts wrappers, the parse
   worker (`parse.worker.ts` via Comlink) and `project-data.ts` (sheets + compile + board, built once).
-- `src/sch/` schematic view: vendored altiumts SVG renderer (`render/`, MIT, heavily extended),
+- `src/core/sch/` (its React parts and `pdf/` in `src/sch/`) schematic view: vendored altiumts SVG renderer (`render/`, MIT, heavily extended),
   click/hover (`interaction.ts`, `sheet-scene.ts`), popups (`PortMenu.tsx`: `SchPopup` + the sheets a
   net reaches, on a click on a net/port/entry; `PartCard.tsx`: right-click on a part), per-instance
   texts and net colours written into the SVG (`sheet-text.ts`, shared with the PDF). Net labels are
@@ -115,14 +123,14 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   rewritten in the finished file at equal length. No parts/nets list pages (the owner did not want them). Blankets (record 225, in the
   Additional stream like harnesses) are drawn by `render-harness.ts`. Title-block expressions (=Copy(DocumentName, 1, ...), 'Sheet ' + SheetNumber) are
   evaluated in `render/special-string-expression.ts`; the app supplies =VariantName and the commit.
-- `src/pcb/` PCB view: `scene.ts` (board → shapes per layer, worker side), `layers.ts` (layer
+- `src/core/pcb/` (its React parts in `src/pcb/`) PCB view: `scene.ts` (board → shapes per layer, worker side), `layers.ts` (layer
   names/colours/order), `draw.ts` (Canvas2D renderer), `labels.ts` (net labels), `hit.ts`,
   `selection.ts` (selection ↔ board objects), `nets.ts` (routed length, layers used), `PcbView.tsx`,
   `LayersPanel.tsx` (flip, layer mode, object types), `LayerLegend.tsx` (layers on the board:
   eye, current layer, mode/side chips), `layer-state.ts` (LayerState: visible, current, mode all/highlight/only,
   flip; pure + tested), `stackup.ts` (the V9 stack records -> layer table; `PcbData.stackup`) + `StackupDialog.tsx`
   (doc-bar Stackup: cross-section bands + layer table, a modal portalled to body), `stroke-font.ts` (generated by `tools/gen-stroke-font.mjs`).
-- `src/3d/` 3D view (three.js, lazy-loaded). Data side, in its own worker (`board.worker.ts`, one per side
+- `src/core/3d/` (its React parts, `options.ts`, `look.ts` and `step-settings.ts` in `src/3d/`) 3D view (three.js, lazy-loaded). Data side, in its own worker (`board.worker.ts` over `board-service.ts`, one per side
   of a comparison, never the parse worker): `board3d.ts` (stack with depths, the board's saved 3D colours,
   component bodies + placement), `board-geometry.ts` (the layered board: copper per layer and object type
   with drills cut out, dielectric bands, masks with openings, silk, plated barrels — clipper-lib + earcut;
@@ -143,8 +151,8 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   partly in a mask opening, is open on that side (`exposed-vias.ts`, applied to the scene by the 3D side only: a commit comparison
   must see the vias as the files have them).
 - View card (`ViewCard.tsx`, top left, folds and drags like the PCB Layers card): projection, look, solder, selected copper; under it the
-  Realistic look's settings. All in `look.ts` (zustand, localStorage `view3d.look`).
-- Realistic look (`src/3d/realistic/`, off by default, a dynamic import from View3d: nothing of it may load while off). `realistic.ts` is the
+  Realistic look's settings. The settings: `core/3d/look-state.ts`; remembered by `src/3d/look.ts` (localStorage `view3d.look`).
+- Realistic look (`src/core/3d/realistic/`, off by default, a dynamic import from View3d: nothing of it may load while off). `realistic.ts` is the
   controller: it draws in place of the engine's own picture (`BoardEngine.painter`), a coarse frame while the view moves, passes until clean at rest,
   a new picture when what is shown changes (`content`). `trace.ts` the path tracer (WebGL2 fragment shaders, `*.glsl`; in main.glsl's long lines
   `//` swallows the rest: use `/* */`; MASK, COPPER, FILL, BARREL are filled in by `program()`), `tree.worker.ts`/`part.worker.ts` its tree,
@@ -152,7 +160,7 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   `lamps.ts` the lights as studio lamps while a slider is held. For looking only (`looking` in View3d): nothing picked, hovered or measured, the
   selection put aside until the other look or view. KiCad's "do not populate" parts are left out. One board only: not side by side, not while the
   STEP export panel is open. Snapshot (doc bar, `SnapshotTool.tsx`): 4K/6K/8K PNG, traced in tiles.
-- STEP export (`src/3d/step-export/`, `exportStep` in the 3D worker): doc-bar Export STEP opens
+- STEP export (`src/core/3d/step-export/`, `exportStep` in the 3D worker): doc-bar Export STEP opens
   `StepExportPanel.tsx` docked on the right of the 3D view (settings in `store.stepDraft`, null = closed).
   While open the view shows the export itself: `exportPreview` (the same `outerLayers` and heights as the
   file, built on a second board worker so it never waits behind the size estimate; ~1-2 s on Cubli,
@@ -167,8 +175,8 @@ npm run index            # the GitHub index from the local PCB clone, into publi
 - Views stay mounted once opened and are switched by OPACITY on their own compositor layers (`.view-pane`),
   never display:none: a display:none pane came back at 0x0 and resized + redrew its whole canvas/SVG at
   device resolution on every switch. PCB and 3D are built ahead, hidden, in idle time; hidden views defer
-  redraws to idle (`src/app/idle.ts`). Popups portal to `document.body` (a pane is a stacking context).
-- `src/bom/` BOM tab: `bom.ts` (pure) groups parts into lines: parts from the board (compiled designators,
+  redraws to idle (`src/core/util/idle.ts`). Popups portal to `document.body` (a pane is a stacking context).
+- `src/core/bom/` BOM tab: `bom.ts` (pure) groups parts into lines: parts from the board (compiled designators,
   schematic parameters joined by source path), else the compiled schematics; a `.BomDoc` has no designators,
   only catalog items keyed `<library>[/<table>]\<item>` with part choices, matched to parts by that key
   (`libraryItem`). Built in the parse worker (`ProjectData.bom`); `BomView.tsx` is the table.

@@ -1,6 +1,6 @@
 import { Eye, EyeOff, FlipHorizontal2, RotateCcw, X } from "lucide-react"
-import { LAYER_MODES, MODE_NAMES, type LayerState } from "./layer-state"
-import type { PcbScene } from "./scene"
+import { LAYER_MODES, MODE_NAMES, type LayerState } from "../core/pcb/layer-state"
+import type { PcbScene } from "../core/pcb/scene"
 
 const OBJECT_KINDS: { kind: string; label: string }[] = [
 	{ kind: "arc", label: "Arcs" },

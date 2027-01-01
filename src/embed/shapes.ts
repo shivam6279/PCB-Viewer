@@ -1,5 +1,5 @@
-import type { Loaded3d } from "../3d/prefetch"
-import { modelOutline } from "../3d/model-outline"
+import type { Loaded3d } from "../core/3d/prefetch"
+import { modelOutline } from "../core/3d/model-outline"
 
 // Each part as seen from straight above, in its own frame (centred on its placement, unrotated, a
 // bottom-side part turned back face up), in mm: its length and width (length >= width), its height

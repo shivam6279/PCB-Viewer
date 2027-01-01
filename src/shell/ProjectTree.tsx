@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react"
 import { Check, ChevronDown, ChevronRight, PanelLeftClose, TriangleAlert } from "lucide-react"
-import { flattenHierarchy, type HierarchyNode } from "../model/hierarchy"
-import type { DocEntry, ProjectSummary } from "../model/load-project"
-import type { FileChange } from "../diff/diff"
+import { flattenHierarchy, type HierarchyNode } from "../core/model/hierarchy"
+import type { DocEntry, ProjectSummary } from "../core/model/load-project"
+import type { FileChange } from "../core/diff/diff"
 import { DocIcon, FolderIcon, otherDocKind, type DocKind } from "../app/tree-icons"
 
 // The row that shows the design without any variant's changes.

@@ -2,9 +2,9 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, test } from "vitest"
 import { CORPUS, hasCorpus } from "./env"
-import { parsePcb } from "../../src/parse/extract-pcb"
-import { buildPcbScene } from "../../src/pcb/scene"
-import { netSummaries } from "../../src/pcb/nets"
+import { parsePcb } from "../../src/core/parse/extract-pcb"
+import { buildPcbScene } from "../../src/core/pcb/scene"
+import { netSummaries } from "../../src/core/pcb/nets"
 
 // Expected values for the Cubli board.
 describe.skipIf(!hasCorpus)("Cubli board: known facts", () => {
@@ -74,7 +74,7 @@ describe.skipIf(!hasCorpus)("footprint pictures", () => {
 	const load = (path: string) => buildPcbScene(parsePcb(new Uint8Array(readFileSync(join(CORPUS, path)))))
 
 	test("every part with one footprint gets the same picture, whatever its rotation", async () => {
-		const { footprintSvg } = await import("../../src/pcb/footprint-svg")
+		const { footprintSvg } = await import("../../src/core/pcb/footprint-svg")
 		const scene = load("PnP/LED_ring/led_ring.PcbDoc")
 		const pictures = new Set(Array.from({ length: 12 }, (_, k) => footprintSvg(scene, scene.components.findIndex(c => c.designator === `D${k + 1}`))))
 		expect(pictures.size).toBe(1)
@@ -88,7 +88,7 @@ describe.skipIf(!hasCorpus)("footprint pictures", () => {
 	})
 
 	test("a bottom-side part is drawn as designed: on the top-side layers", async () => {
-		const { footprintSvg } = await import("../../src/pcb/footprint-svg")
+		const { footprintSvg } = await import("../../src/core/pcb/footprint-svg")
 		const scene = load("Cubli/Main Board/STM32/Cubli.PcbDoc")
 		const i = scene.components.findIndex(c => c.side === "bottom" && !scene.components.some(t => t.side === "top" && t.footprint === c.footprint))
 		expect(i).toBeGreaterThanOrEqual(0)

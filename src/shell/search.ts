@@ -1,8 +1,8 @@
 // Project quick search (top-bar icon, Ctrl+F): components, nets and sheet instances of the open
 // project, ranked by how well their name matches. Pure: works on the compiled project.
-import type { CompiledProject } from "../model/compile"
-import { flattenHierarchy, type HierarchyNode } from "../model/hierarchy"
-import { instanceLabel } from "../sch/interaction"
+import type { CompiledProject } from "../core/model/compile"
+import { flattenHierarchy, type HierarchyNode } from "../core/model/hierarchy"
+import { instanceLabel } from "../core/sch/interaction"
 
 export type SearchItem =
 	| { kind: "component"; id: string; label: string; detail: string; also: string[] }

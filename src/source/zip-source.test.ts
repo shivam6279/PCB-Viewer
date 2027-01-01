@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 import { strToU8, zipSync } from "fflate"
 import { zipSource } from "./zip-source"
-import { SourceFileNotFound } from "./types"
+import { SourceFileNotFound } from "../core/source/types"
 
 test("zipSource lists files (not directories) and reads them back", async () => {
 	const zip = zipSync({

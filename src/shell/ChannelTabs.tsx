@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { ChevronLeft, ChevronRight } from "lucide-react"
-import { channelOf, flattenHierarchy, type HierarchyNode } from "../model/hierarchy"
+import { channelOf, flattenHierarchy, type HierarchyNode } from "../core/model/hierarchy"
 import { DocIcon } from "../app/tree-icons"
 
 // The channels of a multi-channel sheet: one tab per place the shown sheet's file is used, along

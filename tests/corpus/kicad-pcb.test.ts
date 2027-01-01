@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, relative } from "node:path"
 import { describe, expect, test } from "vitest"
-import { kicadPcbData, kicadScene, parseKicadPcb } from "../../src/kicad/pcb"
+import { kicadPcbData, kicadScene, parseKicadPcb } from "../../src/core/kicad/pcb"
 
 // KiCad's demo projects (the demos folder of the KiCad source), KICAD_CORPUS to override.
 export const KICAD_CORPUS = process.env.KICAD_CORPUS ?? "D:/Projects/KiCad-demos"

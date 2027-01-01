@@ -4,9 +4,9 @@ import { describe, expect, test } from "vitest"
 import { CORPUS, hasCorpus } from "./env"
 import { projectData } from "./project-data"
 import { NodeDirSource } from "../node-dir-source"
-import { loadProject } from "../../src/model/load-project"
-import { localParser } from "../../src/parse/parser"
-import { flattenHierarchy } from "../../src/model/hierarchy"
+import { loadProject } from "../../src/core/model/load-project"
+import { localParser } from "../../src/core/parse/parser"
+import { flattenHierarchy } from "../../src/core/model/hierarchy"
 import { sheetLinks } from "../../src/sch/pdf/links"
 
 function projects(dir = CORPUS, out: string[] = []): string[] {
@@ -66,7 +66,7 @@ describe.skipIf(!hasCorpus)("PDF links", () => {
 
 describe.skipIf(!hasCorpus)("channel note", () => {
 	test("Cubli: one ESC page names R5_ESC_* and VSNS_ESC_*, * being 1, 2, 3", async () => {
-		const { channelNote, namesPerInstance, wildcard } = await import("../../src/sch/pdf/channel-note")
+		const { channelNote, namesPerInstance, wildcard } = await import("../../src/core/sch/channel-note")
 		const dir = join(CORPUS, "Cubli/Main Board/STM32")
 		const project = await loadProject(new NodeDirSource(dir), "Cubli.PrjPcb", localParser)
 		const data = await projectData(dir, "Cubli.PrjPcb")

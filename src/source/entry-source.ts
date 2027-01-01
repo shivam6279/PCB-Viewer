@@ -1,5 +1,5 @@
-import { shouldSkipDir } from "./skip"
-import { SourceFileNotFound, type ProjectSource } from "./types"
+import { shouldSkipDir } from "../core/source/skip"
+import { SourceFileNotFound, type ProjectSource } from "../core/source/types"
 
 // Dropped files/folders exposed through the (webkit) FileSystemEntry API. Files are read lazily.
 export class EntrySource implements ProjectSource {

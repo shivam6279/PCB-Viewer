@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
-import type { CompiledComponent } from "../model/compile"
-import { partFacts } from "./part-facts"
+import type { CompiledComponent } from "../core/model/compile"
+import { partFacts } from "../core/sch/part-facts"
 import { SchPopup, type PopupArea } from "./PortMenu"
 
 function value(v: string): ReactNode {

@@ -37,7 +37,7 @@ The site reads the GitHub repository set in `src/github/config.ts`. On deploy
 contents come from GitHub's raw-file CDN.
 
 Altium files are parsed with [altiumts](https://github.com/tscircuit/altiumts) (MIT), KiCad files by the
-reader in `src/kicad/`; the 3D view uses
+reader in `src/core/kicad/`; the 3D view uses
 [three.js](https://threejs.org) and [occt-import-js](https://github.com/kovacsv/occt-import-js).
 
 ## Disclaimer

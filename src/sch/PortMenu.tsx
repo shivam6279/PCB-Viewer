@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { ChevronDown, ChevronRight } from "lucide-react"
-import type { MenuNode } from "./interaction"
+import type { MenuNode } from "../core/sch/interaction"
 import { DocIcon } from "../app/tree-icons"
 
 export interface PopupArea {

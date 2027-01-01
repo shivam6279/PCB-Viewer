@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 import { DirectoryHandleSource } from "./directory-handle-source"
-import { SourceFileNotFound } from "./types"
+import { SourceFileNotFound } from "../core/source/types"
 
 type Tree = { [name: string]: Uint8Array | Tree }
 

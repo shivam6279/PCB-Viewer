@@ -1,8 +1,8 @@
 // The board's solder paste openings for a host that plans dispensing (pnpd's Dispense tab): every SMD pad's paste
 // opening (3d/paste.ts pasteOpenings: the pad grown by its paste expansion, "no paste" pads left out) and the shapes
 // drawn on the paste layers, each with its part's designator. Board coordinates in mm (Altium's, not centred).
-import type { PcbScene } from "../pcb/scene"
-import { pasteOpenings, type Opening } from "../3d/paste"
+import type { PcbScene } from "../core/pcb/scene"
+import { pasteOpenings, type Opening } from "../core/3d/paste"
 
 export interface PasteOpeningOut {
 	ref: string | null // the pad's part; null: a free pad or a paste-layer shape

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, test } from "vitest"
 import { CORPUS, hasCorpus } from "./env"
-import { renderSheetSvg } from "../../src/parse/altium"
+import { renderSheetSvg } from "../../src/core/parse/altium"
 import { projectData } from "./project-data"
 
 const DIR = join(CORPUS, "Cubli/Main Board/STM32")

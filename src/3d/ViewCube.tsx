@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react"
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, RotateCcw, RotateCw } from "lucide-react"
 import * as THREE from "three"
-import { CUBE_FACES, type BoardEngine, type CubeFace, type ViewAxis } from "./engine"
+import { CUBE_FACES, type BoardEngine, type CubeFace, type ViewAxis } from "../core/3d/engine"
 
 const SIZE = 56 // px, the cube's edge
 const SLOP = 4 // px a press may move and still be a click

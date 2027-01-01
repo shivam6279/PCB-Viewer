@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { ProjectTree } from "./ProjectTree"
-import type { ProjectSummary } from "../model/load-project"
+import type { ProjectSummary } from "../core/model/load-project"
 
 afterEach(cleanup)
 
