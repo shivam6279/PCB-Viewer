@@ -46,6 +46,37 @@ export function stepGeometry(mesh: StepMesh, fallback: Rgb): THREE.BufferGeometr
 	return g
 }
 
+// A model with see-through solids or faces of its own, in two: what is solid (null: nothing is) and what is not, whose
+// colours carry how opaque they are. Null for a model that is solid all over (nearly every one).
+const splits = new WeakMap<THREE.BufferGeometry, { solid: THREE.BufferGeometry | null; clear: THREE.BufferGeometry } | null>()
+export function clearSplit(mesh: StepMesh, whole: THREE.BufferGeometry): { solid: THREE.BufferGeometry | null; clear: THREE.BufferGeometry } | null {
+	const old = splits.get(whole)
+	if (old !== undefined) return old
+	const isClear = (i: number) => mesh.colors[i * 4 + 3]! > 0 && mesh.colors[i * 4 + 3]! < 255
+	const solid: number[] = [], clear: number[] = []
+	let any = false
+	for (let i = 3; i < mesh.colors.length && !any; i += 4) any = mesh.colors[i]! > 0 && mesh.colors[i]! < 255
+	if (any) for (let i = 0; i + 2 < mesh.index.length; i += 3) (isClear(mesh.index[i]!) ? clear : solid).push(mesh.index[i]!, mesh.index[i + 1]!, mesh.index[i + 2]!)
+	if (!clear.length) {
+		splits.set(whole, null)
+		return null
+	}
+	const part = (index: number[], color: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => {
+		const g = new THREE.BufferGeometry()
+		g.setAttribute("position", whole.getAttribute("position"))
+		g.setAttribute("normal", whole.getAttribute("normal"))
+		g.setAttribute("color", color)
+		g.setIndex(new THREE.BufferAttribute(new Uint32Array(index), 1))
+		g.computeBoundingSphere()
+		return g
+	}
+	const rgb = whole.getAttribute("color"), rgba = new Float32Array(rgb.count * 4)
+	for (let i = 0; i < rgb.count; i++) rgba.set([rgb.getX(i), rgb.getY(i), rgb.getZ(i), isClear(i) ? mesh.colors[i * 4 + 3]! / 255 : 1], i * 4)
+	const out = { solid: solid.length ? part(solid, rgb) : null, clear: part(clear, new THREE.BufferAttribute(rgba, 4)) }
+	splits.set(whole, out)
+	return out
+}
+
 const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))
 
 // A body without a model: its outline extruded from the standoff to its height.
@@ -84,8 +115,9 @@ export interface ComponentMaterials {
 
 // The material for a STEP body: vertex-coloured, translucent at the body's 3D opacity (an LED lens
 // at 0.5 shows its green die), dimmed by a selection elsewhere unless lit (selected).
-export function stepMaterial(mats: ComponentMaterials, opacity: number, lit: boolean): THREE.MeshPhongMaterial {
-	if (opacity >= 1) return lit ? mats.lit : mats.solid
+// clear: what is see-through in the file itself, each corner as opaque as its colour says (clearSplit).
+export function stepMaterial(mats: ComponentMaterials, opacity: number, lit: boolean, clear = false): THREE.MeshPhongMaterial {
+	if (opacity >= 1 && !clear) return lit ? mats.lit : mats.solid
 	const key = `${opacity}|${lit}`
 	let m = mats.translucent.get(key)
 	if (!m) {
@@ -135,17 +167,24 @@ export interface PlacedBody {
 	mesh: THREE.Mesh
 }
 
-// One mesh for a body (STEP when its model is ready, else the extruded outline).
-export function bodyMesh(b: Board3dBody, f: BoardFrame, mats: ComponentMaterials, step: StepMesh | null): THREE.Mesh | null {
+// The mesh for a body (STEP when its model is ready, else the extruded outline); a second one, userData.clear, for what is
+// see-through in the model itself. None while there is nothing to draw.
+export function bodyMeshes(b: Board3dBody, f: BoardFrame, mats: ComponentMaterials, step: StepMesh | null): THREE.Mesh[] {
 	if (b.model && step) {
-		const mesh = new THREE.Mesh(stepGeometry(step, b.color), stepMaterial(mats, b.opacity, false))
-		mesh.matrixAutoUpdate = false
-		mesh.matrix.copy(bodyMatrix(b, f))
-		return mesh
+		const placed = (g: THREE.BufferGeometry, clear: boolean) => {
+			const mesh = new THREE.Mesh(g, stepMaterial(mats, b.opacity, false, clear))
+			mesh.userData.clear = clear
+			mesh.matrixAutoUpdate = false
+			mesh.matrix.copy(bodyMatrix(b, f))
+			return mesh
+		}
+		const whole = stepGeometry(step, b.color), split = clearSplit(step, whole)
+		if (!split) return [placed(whole, false)]
+		return [...(split.solid ? [placed(split.solid, false)] : []), placed(split.clear, true)]
 	}
-	if (b.model) return null // waiting for the model (or it couldn't be read: see missingBody)
+	if (b.model) return [] // waiting for the model (or it couldn't be read: see missingBody)
 	const g = extrudedBody(b, f)
-	return g ? new THREE.Mesh(g, flatMaterial(mats, b.color, b.opacity, false)) : null
+	return g ? [new THREE.Mesh(g, flatMaterial(mats, b.color, b.opacity, false))] : []
 }
 
 // A model that couldn't be read (not STEP, or a STEP the converter fails on): nothing is drawn in its

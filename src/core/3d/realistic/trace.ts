@@ -23,9 +23,9 @@ export function eachShown(e: any, f: (o: any) => void) {
 		;[e.parts.visible, e.solder.visible] = was
 	}
 }
-const M = { plastic: 0, chip: 1, metal: 2, solder: 3, copper: 4, mask: 5, silk: 6, laminate: 7, barrel: 8, fill: 10 } // (fill: a via's hole closed, at the copper's face; 9 is the floor)
+const M = { plastic: 0, chip: 1, metal: 2, solder: 3, copper: 4, mask: 5, silk: 6, laminate: 7, barrel: 8, fill: 10, clear: 11 } // (fill: a via's hole closed, at the copper's face; 9 is the floor)
 type V3 = [number, number, number]
-const SOLDER_ROUGH = 0.1
+const SOLDER_ROUGH = 0.3 // satin, as lead-free solder sets (its grain and waves: main.glsl)
 const ENOUGH = 0.0105,
 	FLAT = 0.5 // how far off a pixel may still be before the denoiser, of the screen's 0..1; how much of that is left where all is alike
 // The light: up to four soft panels round the board, what comes from everywhere else (from low to high), and the backdrop (bottom, top)
@@ -624,6 +624,7 @@ void main() {
 		glass = cu < 0.5 && u.b > 0.5; vec3 below = mix(mix(uBoardCopper * 0.5, uLaminate, u.b), uBoardCopper * 0.8, cu); if (uVia == 1) below = mix(below, vC.rgb, via.fill);
 		col = col * uMaskOpacity + (1.0 - uMaskOpacity) * through(col) * below;
 	}
+	if (vM == ${M.clear}) col = vec3(1.0); // (what is seen in it is all in the light: see main.glsl)
 	if (vM == ${M.metal}) col = mix(col, vec3(0.74, 0.745, 0.75), coated(p, g, vC.a, uInner));
 	if ((vM == ${M.chip} || vM == ${M.plastic}) && uTexture > 0.0) col *= max(0.2, 1.0 + uTexture * (vM == ${M.chip} ? 1.0 : 0.12) * (0.7 * noise(p / 0.009) + 0.5 * noise(p.zxy / 0.0036 + 3.0)));
 	if (flat_ && uWeave > 0.0 && (glass || vM == ${M.laminate})) { vec2 lean; col *= 1.0 + min(uWeave / 7.0, 1.5) * (vM == ${M.laminate} ? 0.8 : 0.34) * weave(p.xy, lean); }
@@ -823,7 +824,7 @@ export class Tracer {
 			base = { node: (spare.nodeRow + 1) * 1024, tri: (spare.triRow * 4096) / 3, corner: spare.corner }
 		const w = (fineWorker ??= new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" }))
 		const data = await new Promise<any>((done, fail) => {
-			w.onmessage = e => done(e.data)
+			w.onmessage = e => (e.data.failed ? fail(new Error(e.data.failed)) : done(e.data))
 			w.onerror = e => fail(new Error(e.message))
 			w.postMessage({ pos, idx, isMask: new Uint8Array(nv), base }, [pos.buffer, idx.buffer])
 		})
@@ -997,7 +998,8 @@ export class Tracer {
 			else if (role === "dielectric") mat = M.laminate
 			else if (solder) mat = M.solder
 			else if (component !== undefined) mat = M.plastic
-			if (mat < 0 || (o.material.userData?.fade?.opacity ?? o.material.opacity) < 0.5) return
+			// (a see-through part is traced as one, however little of it there is; a part that could not be read has none)
+			if (mat < 0 || (o.material.userData?.fade?.opacity ?? o.material.opacity) < (mat === M.plastic && o.userData.body ? 0.02 : 0.5)) return
 			if (mat === M.solder && opt.solder && !opt.solder.has(component)) return
 			const own = mat === M.mask ? opt.masks?.get(layer) : mat === M.solder ? opt.solder?.get(component) : undefined
 			if (own) {
@@ -1152,7 +1154,9 @@ export class Tracer {
 				maskOpacity = m.opacity
 				inks[on === "BOTTOMSOLDER" ? 1 : 0]!.set(m.color.r, m.color.g, m.color.b)
 			}
-			const body = mat === M.plastic ? bodyOf(g, m) : 0
+			const body = mat === M.plastic ? bodyOf(g, m) : 0,
+				ownClear = mesh.userData.clear === true,
+				opaque = mat === M.plastic ? (m.userData?.fade?.opacity ?? m.opacity) : 1
 			// How far up its metal the solder drew: over all of a small chip's ends, part of the way up a tall one's, the foot and heel of a lead
 			let coat = 0
 			if (metal && opt.solder?.has(mesh.userData.component)) {
@@ -1193,7 +1197,8 @@ export class Tracer {
 					const most = Math.max(r, gr, b),
 						least = Math.min(r, gr, b),
 						lum = 0.3 * r + 0.6 * gr + 0.1 * b
-					const shine = metal ? metal[i]! : 0
+					const shine = metal && !ownClear ? metal[i]! : 0, // (an opacity given to a whole model is not its leads')
+						solid = opaque * (ownClear ? c!.getW(i) : 1)
 					if (shine > 0.75) {
 						type = M.metal
 						rough = coat
@@ -1213,6 +1218,11 @@ export class Tracer {
 							gr = 0.63 * s
 							b = 0.615 * s
 						}
+					} else if (solid < 0.995) {
+						type = M.clear
+						rough = solid // (this tells how milky it is)
+						// A hair inside its own skin: what touches it is met after it, not at the same place
+						if (n) for (let a = 0; a < 3; a++) pos[k * 3 + a]! -= 0.004 * nor[k * 4 + a]!
 					} else if (lum < 0.16 && (most - least) / Math.max(most, 0.001) < 0.45) {
 						type = M.chip
 						const more = lum - body,
@@ -1227,7 +1237,7 @@ export class Tracer {
 					gr = 0.745
 					b = 0.75
 					rough = SOLDER_ROUGH
-				} // (reflowed: smooth and bright, beside the leads' satin tin)
+				} // (reflowed: satin, its light broken up by grain and waves)
 				else if (mat === M.copper || mat === M.barrel) rough = 0.27
 				else if (mat === M.mask || mat === M.fill) rough = mesh.userData.open ? 0.1 /* (this tells the drawn picture which) */ : 0.16
 				else if (mat === M.silk) {
@@ -1244,6 +1254,8 @@ export class Tracer {
 			}
 			const count = g.index?.count ?? p.count
 			for (let i = 0; i < count; i++) idx[ai + i] = at + (g.index ? g.index.getX(i) : i)
+			// (which way round a triangle goes tells the inside of a clear part: a mirrored model is turned back)
+			if (mat === M.plastic && mesh.matrixWorld.determinant() < 0) for (let i = ai; i + 2 < ai + count; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2]!, idx[i + 1]!]
 			if (late(mat)) this.partsFrom = Math.min(this.partsFrom, at)
 			if (mat === M.fill) {
 				this.fills[0] = Math.min(this.fills[0], at)
@@ -1268,7 +1280,7 @@ export class Tracer {
 			return made(new THREE.DataTexture(d, 4096, d.length / 16384, THREE.RGBAFormat, THREE.FloatType))
 		}
 		const isMask = new Uint8Array(nvAll)
-		for (let i = 0; i < nvAll; i++) isMask[i] = nor[i * 4 + 3] === M.mask ? 1 : 0
+		for (let i = 0; i < nvAll; i++) isMask[i] = nor[i * 4 + 3] === M.mask || nor[i * 4 + 3] === M.clear ? 1 : 0 // (what lets the lamps' light by)
 		const worker = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" })
 		let shaderThere = () => {}
 		const compiled = new Promise<void>(r => {
@@ -1277,7 +1289,9 @@ export class Tracer {
 		this.ready = new Promise<void>((done, fail) => {
 			worker.onerror = ev => fail(new Error(ev.message))
 			worker.onmessage = async ({ data }) => {
-				if (this.gone) return worker.terminate()
+				if (this.gone || data.failed) worker.terminate()
+				if (data.failed) return fail(new Error(data.failed))
+				if (this.gone) return
 				const nodeTex = made(new THREE.DataTexture(data.nodes, 4096, data.nodes.length / 16384, THREE.RGBAIntegerFormat, THREE.UnsignedIntType))
 				nodeTex.internalFormat = "RGBA32UI"
 				const un = this.trace.uniforms

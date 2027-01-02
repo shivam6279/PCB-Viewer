@@ -12,6 +12,8 @@ export interface StepSolid {
 	// lavender first, solid brown -> lavender; LED 0603 Lens GREEN: solid green first -> green).
 	color: StepRgb | null
 	faces: (StepRgb | null)[] // each face's own style, in shell order
+	opacity?: number // below 1: see-through (left out when it is not)
+	faceOpacity?: (number | null)[] // the same of each face with a style of its own (left out when none is see-through)
 }
 
 export interface StepStyles {
@@ -35,6 +37,18 @@ export function parseStepEntities(text: string): Map<number, Entity> {
 	return out
 }
 
+// The colours STEP knows by name (DRAUGHTING_PRE_DEFINED_COLOUR), written in place of a COLOUR_RGB of the same value
+const NAMED: Record<string, StepRgb> = {
+	red: [1, 0, 0],
+	green: [0, 1, 0],
+	blue: [0, 0, 1],
+	yellow: [1, 1, 0],
+	magenta: [1, 0, 1],
+	cyan: [0, 1, 1],
+	black: [0, 0, 0],
+	white: [1, 1, 1],
+}
+
 const refs = (args: string) => [...args.matchAll(/#(\d+)/g)].map(m => Number(m[1]))
 
 export function stepStyles(text: string): StepStyles | null {
@@ -49,7 +63,8 @@ export function stepStyles(text: string): StepStyles | null {
 			if (ent.type === "COLOUR_RGB") {
 				const n = ent.args.split(",").slice(1).map(s => Number.parseFloat(s.trim()))
 				if (n.length === 3 && n.every(Number.isFinite)) c = [n[0]!, n[1]!, n[2]!]
-			} else if (ent.type !== "CURVE_STYLE")
+			} else if (ent.type === "DRAUGHTING_PRE_DEFINED_COLOUR") c = NAMED[ent.args.replace(/['\s]/g, "").toLowerCase()] ?? null
+			else if (ent.type !== "CURVE_STYLE")
 				for (const r of refs(ent.args)) {
 					c = findColour(r, depth + 1)
 					if (c) break
@@ -58,8 +73,28 @@ export function stepStyles(text: string): StepStyles | null {
 		colourOf.set(id, c)
 		return c
 	}
-	// Target (solid, face or representation) -> its first style's colour and that style's place.
-	const styled = new Map<number, { color: StepRgb; order: number }>()
+	// How opaque a style is: 1 less its SURFACE_STYLE_TRANSPARENT. A transparency of 1 would be a part nobody can see;
+	// exporters write it on solid black diodes and chips, so it is taken as not set.
+	const opacityOf = new Map<number, number | null>()
+	const findOpacity = (id: number, depth = 0): number | null => {
+		if (opacityOf.has(id)) return opacityOf.get(id)!
+		const ent = e.get(id)
+		let o: number | null = null
+		if (ent && depth < 12) {
+			if (ent.type === "SURFACE_STYLE_TRANSPARENT") {
+				const t = Number.parseFloat(ent.args)
+				if (Number.isFinite(t)) o = t > 0 && t < 1 ? 1 - t : 1
+			} else if (ent.type !== "CURVE_STYLE")
+				for (const r of refs(ent.args)) {
+					o = findOpacity(r, depth + 1)
+					if (o !== null) break
+				}
+		}
+		opacityOf.set(id, o)
+		return o
+	}
+	// Target (solid, face or representation) -> its first style's colour, opacity and that style's place.
+	const styled = new Map<number, { color: StepRgb; opacity: number; order: number }>()
 	for (const [, ent] of e) {
 		if (ent.type !== "STYLED_ITEM" && ent.type !== "OVER_RIDING_STYLED_ITEM") continue
 		const r = refs(ent.args)
@@ -68,7 +103,7 @@ export function stepStyles(text: string): StepStyles | null {
 		for (const s of r.slice(0, -1)) {
 			const c = findColour(s)
 			if (c) {
-				styled.set(target, { color: c, order: ent.order })
+				styled.set(target, { color: c, opacity: findOpacity(s) ?? 1, order: ent.order })
 				break
 			}
 		}
@@ -78,7 +113,7 @@ export function stepStyles(text: string): StepStyles | null {
 	const isSolid = (t: string) => t === "MANIFOLD_SOLID_BREP" || t === "BREP_WITH_VOIDS"
 	const reps = [...e].filter(([, ent]) => /SHAPE_REPRESENTATION$/.test(ent.type))
 	let solidIds: number[] = []
-	const partOf = new Map<number, { color: StepRgb; order: number; single: boolean }>()
+	const partOf = new Map<number, { color: StepRgb; opacity: number; order: number; single: boolean }>()
 	for (const [id, ent] of reps) {
 		const own = refs(ent.args).filter(r => isSolid(e.get(r)?.type ?? ""))
 		for (const r of own) {
@@ -95,12 +130,19 @@ export function stepStyles(text: string): StepStyles | null {
 		const first = own && part ? (part.single && part.order < own.order ? part : own) : (own ?? part)
 		const color = first?.color ?? null
 		const faces: (StepRgb | null)[] = []
+		const faceOpacity: (number | null)[] = []
 		for (const shell of refs(e.get(id)!.args)) {
 			const s = e.get(shell)
 			if (!s || !/SHELL/.test(s.type)) continue
-			for (const f of refs(s.args)) faces.push(styled.get(f)?.color ?? null)
+			for (const f of refs(s.args)) {
+				faces.push(styled.get(f)?.color ?? null)
+				faceOpacity.push(styled.get(f)?.opacity ?? null)
+			}
 		}
-		return { color, faces }
+		const out: StepSolid = { color, faces }
+		if (first && first.opacity < 1) out.opacity = first.opacity
+		if (faceOpacity.some(o => o !== null && o < 1)) out.faceOpacity = faceOpacity
+		return out
 	})
 	const seen = new Map<string, StepRgb>()
 	for (const { color } of styled.values()) seen.set(color.join(","), color)

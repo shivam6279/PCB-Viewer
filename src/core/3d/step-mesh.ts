@@ -8,11 +8,11 @@ import type { StepWorkerApi } from "./step.worker"
 export interface StepMesh {
 	positions: Float32Array // mm
 	normals: Float32Array
-	colors: Uint8Array // rgba per vertex; alpha 0 = no colour in the file
+	colors: Uint8Array // rgba per vertex; alpha 0 = no colour in the file, 1..254 = see-through, 255 = solid
 	index: Uint32Array
 }
 
-const CACHE_VERSION = 8
+const CACHE_VERSION = 11
 const pool: Remote<StepWorkerApi>[] = []
 let next = 0
 const POOL_SIZE = Math.max(1, Math.min(4, (globalThis.navigator?.hardwareConcurrency ?? 2) - 1))

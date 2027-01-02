@@ -13,7 +13,7 @@ import { circleAt, snapAt } from "../measure/snap"
 import type { Board3d, Board3dBody, Rgb } from "./board3d"
 import type { BoardGeometry, GeoMesh } from "./board-geometry"
 import { buildBoardLayers, buildHighlight, COVERED, geometryOf, SILK, type BoardLayers } from "./board-layers"
-import { bodyMesh, componentMaterials, fadedMaterial, flatMaterial, missingBody, stepMaterial, type ComponentMaterials } from "./components"
+import { bodyMeshes, componentMaterials, fadedMaterial, flatMaterial, missingBody, stepMaterial, type ComponentMaterials } from "./components"
 import { boardFrame, MM, type BoardFrame } from "./frame"
 import { orbit, pivotOf } from "./orbit"
 import { createDimmer, dimmable, srgb, type Dimmer } from "./materials"
@@ -683,13 +683,16 @@ export class BoardEngine {
 	}
 
 	private addBody(b: Board3dBody, step: StepMesh | null, failed = false) {
-		const mesh = failed ? missingBody(b, this.frame, this.mats) : bodyMesh(b, this.frame, this.mats, step)
-		if (!mesh) return
-		mesh.userData = { component: b.component, body: b, failed }
-		mesh.visible = this.partShown(b.component)
-		if (!mesh.geometry.boundsTree) mesh.geometry.computeBoundsTree() // STEP geometries are shared: once each
-		this.parts.add(mesh)
-		this.paint(mesh)
+		const missing = failed ? missingBody(b, this.frame, this.mats) : null
+		const meshes = failed ? (missing ? [missing] : []) : bodyMeshes(b, this.frame, this.mats, step)
+		if (!meshes.length) return
+		for (const mesh of meshes) {
+			mesh.userData = { component: b.component, body: b, failed, clear: mesh.userData.clear === true }
+			mesh.visible = this.partShown(b.component)
+			if (!mesh.geometry.boundsTree) mesh.geometry.computeBoundsTree() // STEP geometries are shared: once each
+			this.parts.add(mesh)
+			this.paint(mesh)
+		}
 		if (b.component !== null && this.boxed.has(b.component)) this.boxesSoon()
 	}
 
@@ -862,7 +865,7 @@ export class BoardEngine {
 		if (mesh.userData.failed) {
 			const edges = mesh.children[0] as THREE.LineSegments | undefined
 			if (edges) edges.material = lit ? this.mats.missing.edgeLit : this.mats.missing.edge
-		} else if (body.model !== null) mesh.material = stepMaterial(this.mats, body.opacity, lit)
+		} else if (body.model !== null) mesh.material = stepMaterial(this.mats, body.opacity, lit, mesh.userData.clear)
 		else mesh.material = flatMaterial(this.mats, body.color, body.opacity, lit)
 	}
 

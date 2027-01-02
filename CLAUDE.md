@@ -160,6 +160,14 @@ npm run index            # the GitHub index from the local PCB clone, into publi
   `lamps.ts` the lights as studio lamps while a slider is held. For looking only (`looking` in View3d): nothing picked, hovered or measured, the
   selection put aside until the other look or view. KiCad's "do not populate" parts are left out. One board only: not side by side, not while the
   STEP export panel is open. Snapshot (doc bar, `SnapshotTool.tsx`): 4K/6K/8K PNG, traced in tiles.
+- STEP faces the converter loses (`step-repair.ts`, pure): occt's mesher drops the middle of a long thin tube (a bond wire swept as one
+  B-spline face), at any fineness. A face with slivers is matched to a B-spline surface of the file by where its corners lie and cut again
+  over the whole surface; only faces bounded by a seam and two ends.
+- See-through parts: the body's own opacity (Altium, KiCad) times what the STEP file gives a solid or face (`step-styles.ts`; a
+  transparency of exactly 1 means not set: exporters write it on solid black diodes). In `StepMesh.colors` the alpha is the opacity (0: no
+  colour). `clearSplit` (`components.ts`) draws a model's own see-through faces as a second mesh (`userData.clear`). Realistic: material
+  `clear` in `trace.ts`/`main.glsl`: refracts (1.5), tints with depth, milky and frosted (blurred) by its opacity, lets the lamps' light by (no shadow); a model's
+  metal stays metal under a whole-body opacity. No LED lens is guessed.
 - STEP export (`src/core/3d/step-export/`, `exportStep` in the 3D worker): doc-bar Export STEP opens
   `StepExportPanel.tsx` docked on the right of the 3D view (settings in `store.stepDraft`, null = closed).
   While open the view shows the export itself: `exportPreview` (the same `outerLayers` and heights as the

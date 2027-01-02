@@ -3,7 +3,9 @@
 type Part = { ids: Uint32Array; box: Float64Array } | { left: Part; right: Part; box: Float64Array }
 const BINS = 32,
 	pool: Worker[] = [] // (kept for the joints in view, which come again and again)
-self.onmessage = async ev => {
+// (a failure is sent back as a message: one inside a promise never reaches the page's onerror, which would wait for ever)
+self.onmessage = ev => void build(ev).catch(e => self.postMessage({ failed: String(e?.message || e) }))
+async function build(ev: MessageEvent) {
 	const {
 			pos,
 			idx,
@@ -148,7 +150,7 @@ self.onmessage = async ev => {
 							own[k] = isMask[q] ? -q : q
 						}
 					const w = pool.pop() ?? new Worker(new URL("./part.worker.ts", import.meta.url), { type: "module" })
-					w.onerror = e => fail(new Error(e.message))
+					w.onerror = e => fail(new Error(e.message || "a tree worker did not start"))
 					w.onmessage = e => {
 						if (base) pool.push(w)
 						else w.terminate()

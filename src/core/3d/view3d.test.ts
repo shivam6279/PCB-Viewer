@@ -83,6 +83,33 @@ describe("STEP colours", () => {
 		])
 	})
 
+	// A style whose surface is rendered with a transparency, beside its fill colour
+	const clearStyle = (id: number, target: number, colour: number, transparency: string) =>
+		style(id, target, colour).replace(`(#${id + 4}));`, `(#${id + 4},#${id + 7}));`) +
+		`\n#${id + 7} = SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.NORMAL_SHADING.,#${colour},(#${id + 8}));\n#${id + 8} = SURFACE_STYLE_TRANSPARENT(${transparency});`
+
+	test("a transparency makes its solid, or only its face, see-through", () => {
+		const rep = `#20 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#10,#30),#1);`
+		const s = stepStyles(file([colours, solid(10, 11, [12, 13]), solid(30, 31, [32, 33]), rep, clearStyle(100, 10, 902, "0.7"), style(200, 30, 900), clearStyle(300, 33, 901, "0.25")].join("\n")))!
+		expect(s.solids[0]!.opacity).toBeCloseTo(0.3)
+		expect(s.solids[0]!.faceOpacity).toBeUndefined()
+		expect(s.solids[1]!.opacity).toBeUndefined()
+		expect(s.solids[1]!.faceOpacity).toEqual([null, 0.75])
+	})
+
+	test("a colour given by name, as a white lens often is, keeps its transparency", () => {
+		const s = stepStyles(file(["#903 = DRAUGHTING_PRE_DEFINED_COLOUR('white');", solid(10, 11, [12]), `#20 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#10),#1);`, clearStyle(100, 10, 903, "0.686274498701")].join("\n")))!
+		expect(s.solids[0]!.color).toEqual([1, 1, 1])
+		expect(s.solids[0]!.opacity).toBeCloseTo(0.314, 3)
+	})
+
+	test("a transparency of 0 or 1 is solid (exporters write 1 on black diodes: SS14, LM74700)", () => {
+		for (const whole of ["0.", "1."]) {
+			const s = stepStyles(file([colours, solid(10, 11, [12]), `#20 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#10),#1);`, clearStyle(100, 10, 900, whole)].join("\n")))!
+			expect(s.solids).toEqual([{ color: [1, 0, 0], faces: [null] }])
+		}
+	})
+
 	test("no styles: null", () => {
 		expect(stepStyles(file(solid(10, 11, [12])))).toBeNull()
 	})

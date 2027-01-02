@@ -138,3 +138,25 @@ test("the Realistic look is remembered, and gives way while a STEP export is set
 	await expect(view).toHaveAttribute("data-look", "up", { timeout: 60_000 })
 	await expect(card.getByRole("radio", { name: "Realistic" })).toHaveAttribute("aria-checked", "true")
 })
+
+test("the Realistic look says so when a worker of its own cannot start, and the Standard picture stays", async ({ page }) => {
+	// (a browser that lets no worker start another: the tree's own worker finds nothing where its helpers should be)
+	await page.addInitScript(() => {
+		const Real = Worker
+		window.Worker = class extends Real {
+			constructor(url: string | URL, options?: WorkerOptions) {
+				const at = new URL(url, location.href).href
+				const code = `import ${JSON.stringify(at)}; const Real = Worker; self.Worker = class extends Real { constructor(u, o) { super(${JSON.stringify(location.origin + "/none.js")}, o) } }`
+				super(/tree\.worker/.test(at) ? URL.createObjectURL(new Blob([code], { type: "text/javascript" })) : url, options)
+			}
+		}
+	})
+	await openCubli(page)
+	await open3d(page)
+	const card = page.getByRole("region", { name: "View", exact: true })
+	await card.getByRole("radio", { name: "Realistic" }).click()
+	await expect(page.locator(".view3d")).toHaveAttribute("data-look", "failed", { timeout: 60_000 })
+	await expect(card).toContainText("Could not start")
+	await expect(page.locator(".view3d-loading")).toHaveCount(0)
+	await shot(page, "realistic-failed")
+})
